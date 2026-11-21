@@ -26,8 +26,6 @@
 
 **At risk**: A streak that has absorbed one tolerated miss, so one more miss resets it. It clears at the next done period.
 
-**Showed up**: The per-period summary across all active habits of a cadence: how many were done out of how many there were.
-
 **Active / Achieved / Abandoned**: The status of a habit. Achieved and abandoned habits leave the tracking view but stay in history and export. Both can be reactivated. A change of status takes effect from the next period; the period in which it happens still accepts check-ins. A habit is never deleted.
 
 **Inactive gap**: A period during which a habit was not active: before the period it was created in, or after it was achieved or abandoned until reactivated. It counts as neither done nor missed.
