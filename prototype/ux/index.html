@@ -260,8 +260,7 @@ function sheetA(){
 function viewB(list){
   const ps = windowPeriods(S.tab);
   const strip = (key, cells) => `<div class="scroller" data-scroll="${key}"><div class="strip">${cells}</div></div>`;
-  return `<div class="card"><div class="hd"><b>Showed up</b></div>${strip('B-all', ps.map(p => `<div class="scell ${p.off === 0 ? 'cur' : ''}" ${p.off === 0 ? 'data-cur' : ''}><small>${p.sub} ${p.label}</small><span style="font-size:13px">${showedUp(list, p)}</span></div>`).join(''))}</div>
-    ${list.map(h => `<div class="card"><div class="hd"><div><b>${esc(h.title)}</b> ${badge(h)}</div><button class="link" data-act="edit" data-h="${h.id}">✎ Edit</button></div>
+  return `${list.map(h => `<div class="card"><div class="hd"><div><b>${esc(h.title)}</b> ${badge(h)}</div><button class="link" data-act="edit" data-h="${h.id}">✎ Edit</button></div>
       ${strip('B-' + h.id, ps.map(p => `<div class="scell ${cellCls(h, p)}" ${p.off === 0 ? 'data-cur' : ''} ${cellAttr(h, p)}><small>${p.sub} ${p.label}</small><span>${sym(h, p)}</span></div>`).join(''))}
       ${S.sel && S.sel.hid === h.id ? inlineB(h) : ''}</div>`).join('')}${endedList()}`;
 }
@@ -324,13 +323,14 @@ function formView(){
       <div style="display:flex;justify-content:space-between">${f.step > 0 ? '<button class="ghost" data-act="fback">Back</button>' : '<span></span>'}${f.step < 2 ? '<button class="primary" data-act="fnext">Next</button>' : ''}</div>`;
   else body = secs.map(([t, h], i) => `<details class="acc" ${i === 0 ? 'open' : ''}><summary>${t}</summary>${h}</details>`).join('');
   return `<div class="overlay"><div class="formwrap"><header><button class="ghost" data-act="fclose">✕</button><b>${f.isNew ? 'New habit' : 'Edit habit'}</b><button class="primary" data-act="fsave">Save</button></header>
-    ${f.errors.length ? `<div class="errs">${f.errors.map(e => `<div>• ${esc(e)}</div>`).join('')}</div>` : ''}${body}${secStatus(f)}</div></div>`;
+    ${f.errors.length ? `<div class="errs">${f.errors.map(e => `<div>• ${esc(e.m)}</div>`).join('')}</div>` : ''}${body}${secStatus(f)}</div></div>`;
 }
+/* each error carries the wizard step (section) it belongs to: 0 basics, 1 cadence & tracker, 2 versions */
 function validate(d){
   const e = [];
-  if (!d.title.trim()) e.push('Title is required');
-  LV.forEach(l => { const a = activeVersions(d, l); if (!a.length || a.some(v => !v.text.trim())) e.push(`Every ${l} version needs text (and at least one)`); });
-  if (d.tracker){ if (!d.tracker.name.trim() || !d.tracker.unit.trim()) e.push('Tracker needs a name and a unit'); if (d.tracker.target && isNaN(parseFloat(d.tracker.target.value))) e.push('Target needs a number'); }
+  if (!d.title.trim()) e.push({m:'Title is required', s:0});
+  if (d.tracker){ if (!d.tracker.name.trim() || !d.tracker.unit.trim()) e.push({m:'Tracker needs a name and a unit', s:1}); if (d.tracker.target && isNaN(parseFloat(d.tracker.target.value))) e.push({m:'Target needs a number', s:1}); }
+  LV.forEach(l => { const a = activeVersions(d, l); if (!a.length || a.some(v => !v.text.trim())) e.push({m:`Every ${l} version needs text (and at least one)`, s:2}); });
   return e;
 }
 
@@ -377,7 +377,7 @@ const ACT = {
     if (activeVersions(d, v.level).length < 2) return toast('Every level needs at least one version'); v.archived = true; },
   stat: t => { const d = S.form.draft; find(d.id).status = t.dataset.v; S.form = null; toast(`${t.dataset.v}: hidden from tracking from next period, kept in history`); },
   fsave: () => { const f = S.form; f.errors = validate(f.draft);
-    if (f.errors.length) { if (S.variant === 'B') f.step = 0; return; }
+    if (f.errors.length) { f.step = Math.min(...f.errors.map(e => e.s)); return; }
     const i = S.habits.findIndex(h => h.id === f.draft.id); if (i >= 0) S.habits[i] = f.draft; else S.habits.push(f.draft);
     S.tab = f.draft.cadence; S.form = null; toast('Habit saved'); }
 };
