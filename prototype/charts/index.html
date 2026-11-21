@@ -38,7 +38,11 @@ button,input{font:inherit;color:inherit}
 .dot{width:10px;height:10px;border-radius:50%;display:inline-block}
 .controls{display:flex;justify-content:space-between;align-items:center;padding:4px 14px;gap:8px}
 .note{padding:0 14px;font-size:12px}
-.readout{position:sticky;top:0;z-index:10;margin:6px 14px;padding:8px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-size:13px;min-height:44px;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+.sticky{position:sticky;top:0;z-index:20;background:var(--bg);padding:4px 0 2px;box-shadow:0 3px 6px -3px rgba(0,0,0,.25)}
+.sticky .controls{padding:0 14px}
+.axisrow{margin:0 25px}
+.readout{margin:4px 14px 2px;padding:5px 10px;border-radius:10px;background:var(--card);border:1px solid var(--line);font-size:12.5px;min-height:30px}
+.card.habit{margin:6px 14px;padding:8px 10px 4px}
 .hd{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .row{display:flex}
 .row .ax{flex:none}
@@ -222,12 +226,18 @@ function rangeChips(){
   return `<div class="chips">${[['30','30 days'],['90','90 days'],['all','All']].map(([k, t]) => `<button class="chip ${S.range === k ? 'on' : ''}" data-act="range" data-v="${k}">${t}</button>`).join('')}</div>`;
 }
 function badge(pts){ const {s, atRisk} = streakOf(pts); return `<span class="streak ${atRisk ? 'risk' : ''}">🔥${s}${atRisk ? ' at risk' : ''}</span>`; }
+/* no headline: the symbols are the y-axis labels. One card per habit, with a small gap between them */
 function progress(x0){
-  const hs = shown();
-  return `<div class="card"><h2>Progress <small>△ mini · ▲ plus · ◆ elite · ✕ missed</small></h2>${hs.map((h, i) => {
-    const all = series(h), missed = all.filter(p => p.day >= x0 && p.y == null).length, last = i === hs.length - 1;
-    return `<div style="margin-top:6px"><div class="hd"><b style="font-size:13px"><span class="dot" style="background:${colorOf(h)}"></span> ${esc(h.title)}</b><span>${missed ? `<span class="missn">${missed} missed</span> ` : ''}${badge(all)}</span></div>${progressRow(h, x0, last ? 110 : 90, last)}</div>`;
-  }).join('')}</div>`;
+  return shown().map(h => {
+    const all = series(h), missed = all.filter(p => p.day >= x0 && p.y == null).length;
+    return `<div class="card habit"><div class="hd"><b style="font-size:13px"><span class="dot" style="background:${colorOf(h)}"></span> ${esc(h.title)}</b><span>${missed ? `<span class="missn">${missed} missed</span> ` : ''}${badge(all)}</span></div>${progressRow(h, x0, 84, false)}</div>`;
+  }).join('');
+}
+/* the dates live in the floating header, one axis for every chart; it scrolls sideways together with them */
+function dateAxis(x0){
+  const g = geom(x0, 18, false), labels = [];
+  for (let d = 0; d >= x0; d -= 7) labels.push(`<text x="${g.X(d)}" y="12" text-anchor="middle">${dlabel(d)}</text>`);
+  return `<div class="row axisrow"><svg class="ax" width="${AXW}" height="18"></svg><div class="scroller"><svg width="${g.plotW}" height="18" viewBox="0 0 ${g.plotW} 18">${labels.join('')}</svg></div></div>`;
 }
 
 /* ---------- tracked-value chart: still a line, breaks at missed periods ---------- */
@@ -236,7 +246,7 @@ function valueRow(h, x0){
   const vals = pts.map(p => p.y).filter(v => v != null), steps = visibleSteps(h, x0);
   if (!vals.length) return '<div class="dim" style="padding:12px 4px">No values in this range</div>';
   const lo = Math.min(...vals, ...steps.map(s => +s.value)) - .5, hi = Math.max(...vals, ...steps.map(s => +s.value)) + .5;
-  const g = geom(x0, 150, true); g.B = 130; g.T = 10;
+  const g = geom(x0, 140, false); g.T = 10;
   const Y = v => g.B - (v - lo) / (hi - lo) * (g.B - g.T), col = colorOf(h);
   const ticks = [lo, (lo + hi) / 2, hi];
   const axis = ticks.map(v => `<text class="lab" x="${AXW - 4}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end">${v.toFixed(1)}</text>`).join('');
@@ -270,11 +280,11 @@ function readout(){
   const h = find(S.readout.hid), p = h && series(h).find(p => p.key === S.readout.key);
   if (!p) return none;
   const when = h.cadence === 'daily' ? p.key : `${p.key} (from ${dlabel(p.day)})`;
-  if (p.level == null) return `<div class="readout"><b>${esc(h.title)}</b> · ${when}<br><span class="missn">✕ missed</span></div>`;
+  if (p.level == null) return `<div class="readout"><b>${esc(h.title)}</b> · ${when} · <span class="missn">✕ missed</span></div>`;
   const v = h.versions.find(v => v.id === p.version);
   const tg = p.value != null && targetAt(h, p.key);
   const val = p.value != null ? ` · <b>${p.value} ${esc(h.tracker.unit)}</b>${tg ? ` <span class="${targetHit(h, p.value, p.key) ? 'streak' : 'dim'}">${targetHit(h, p.value, p.key) ? '✓ hit' : 'missed'} target ${tg.dir === 'atLeast' ? '≥' : '≤'} ${tg.value}</span>` : ''}` : '';
-  return `<div class="readout"><b>${esc(h.title)}</b> · ${when}<br>${SYM[p.level]} ${p.level}${v ? ` · ${esc(v.text)}` : ''}${val}</div>`;
+  return `<div class="readout"><b>${esc(h.title)}</b> · ${when} · ${SYM[p.level]} ${p.level}${v ? ` · ${esc(v.text)}` : ''}${val}</div>`;
 }
 function exportKB(){
   const data = {schemaVersion:1, exportedAt:'2026-11-21', appVersion:'0.1.0', habits:habits().map(h => ({id:h.id, title:h.title, cadence:h.cadence, tracker:h.tracker, versions:h.versions,
@@ -284,9 +294,9 @@ function exportKB(){
 }
 function overview(){
   const x0 = xmin(), ended = habits().length - shown().length;
-  return `<div class="controls">${rangeChips()}<label class="dim" style="font-size:13px"><input type="checkbox" data-act="stress" ${S.stress ? 'checked' : ''}> 10 more habits</label></div>
+  return `<div class="sticky"><div class="controls">${rangeChips()}<label class="dim" style="font-size:13px"><input type="checkbox" data-act="stress" ${S.stress ? 'checked' : ''}> 10 more habits</label></div>${dateAxis(x0)}${readout()}</div>
     ${ended ? `<div class="note dim">${ended} ended habit${ended > 1 ? 's' : ''} hidden here, still in the export. Swipe the charts sideways.</div>` : ''}
-    ${readout()}${progress(x0)}${valueCharts(x0)}<button class="primary" data-act="export">Export JSON</button>`;
+    ${progress(x0)}${valueCharts(x0)}<button class="primary" data-act="export">Export JSON</button>`;
 }
 function render(){
   const y = window.scrollY || 0;
