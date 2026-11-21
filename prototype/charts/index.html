@@ -8,10 +8,12 @@
   PROTOTYPE, throwaway. Question (issue "Chart look and interaction"):
   how should the progress chart and the tracked-value charts look and behave as hand-rolled SVG?
   Answer: variant B, small multiples (one compact chart per habit on a shared x-axis), with the progress
-  chart as a POINT PLOT (no connecting lines) and missed periods shown as a red X in their own lane.
+  chart as a POINT PLOT (no connecting lines), missed periods as a red X in their own lane, a fixed scale of
+  10 px per day inside a horizontally scrollable plot (all charts scroll together, y-axis stays pinned),
+  and only ACTIVE habits shown (achieved and abandoned ones stay in history and export).
   Variants A (overlay + legend toggles) and C (overlay + focus) are in this branch's history (commit dbf93a7).
-  Fixed frame: Overview screen, 30d default range (chips 90d / all), weekly and monthly points sit at the
-  START of their period, tap a point for a readout, no zoom or pan. Weights mini 5, plus 8, elite 13.
+  Frame: Overview screen, 30d default range (chips 90d / all), weekly and monthly points sit at the START of
+  their period, tap a point for a readout, no zoom. Weights mini 5, plus 8, elite 13.
   The value charts stay line charts (breaks at missed periods). State lives in memory only. "Today" is Sat 2026-11-21.
   segments() is the pure function the real gummiband-core chart module needs for the value lines.
 -->
@@ -35,9 +37,13 @@ button,input{font:inherit;color:inherit}
 .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
 .dot{width:10px;height:10px;border-radius:50%;display:inline-block}
 .controls{display:flex;justify-content:space-between;align-items:center;padding:4px 14px;gap:8px}
+.note{padding:0 14px;font-size:12px}
 .readout{position:sticky;top:0;z-index:10;margin:6px 14px;padding:8px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-size:13px;min-height:44px;box-shadow:0 2px 8px rgba(0,0,0,.12)}
 .hd{display:flex;justify-content:space-between;align-items:center;gap:8px}
-svg{width:100%;height:auto;display:block;touch-action:manipulation}
+.row{display:flex}
+.row .ax{flex:none}
+.scroller{flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}
+svg{display:block;touch-action:pan-x pan-y}
 svg text{fill:var(--dim);font-size:9px} svg .lab{font-size:10px}
 svg .grid{stroke:var(--line);stroke-width:1} svg .tgt{stroke:var(--ok);stroke-width:1.2;stroke-dasharray:4 3}
 svg .sel{fill:none;stroke:var(--ink);stroke-width:1.5} svg .x{stroke:var(--bad);stroke-width:1.6;stroke-linecap:round;fill:none}
@@ -90,12 +96,13 @@ function build(o){
   const h = {status:'active', tracker:null, checkins:{}, ...o};
   const n = o.n || HIST[h.cadence], r = rng(o.seed);
   h.created = periodKey(h.cadence, -(n-1));
+  if (h.tracker && h.tracker.targets) h.tracker.targets.forEach(t => t.from = periodKey(h.cadence, t.fromOff));
   for (let off = -(n-1); off <= 0; off++){
     if (off === 0 && r() < .5) continue;                                       /* current period still pending */
     const forced = (o.misses || []).some(([a, b]) => off >= a && off <= b);
     const x = r(); if (forced || x < o.pMiss) continue;
     const q = r(), lv = q < o.mix[0] ? 'mini' : q < o.mix[0] + o.mix[1] ? 'plus' : 'elite';
-    let value; if (h.tracker) value = +(o.base + {mini:-.8, plus:0, elite:.8}[lv] * o.dir + (r() - .5) * o.noise).toFixed(1);
+    let value; if (h.tracker) value = +((o.baseAt ? o.baseAt(off) : o.base) + {mini:-.8, plus:0, elite:.8}[lv] * o.dir + (r() - .5) * o.noise).toFixed(1);
     h.checkins[periodKey(h.cadence, off)] = {level:lv, version:h.versions.find(v => v.level === lv).id, value};
   }
   return h;
@@ -106,10 +113,16 @@ function seed(){
       tracker:{name:'sleep', unit:'h', target:{dir:'atLeast', value:8}}, versions:vs('In bed by 00:00', 'In bed by 23:00', 'In bed by 22:30, no screens')}),
     build({id:'h2', title:'Move', cadence:'daily', seed:2, pMiss:.2, mix:[.5,.35], misses:[[-12,-11]], versions:vs('1 push-up', '20 push-ups', '30 min workout')}),
     build({id:'h3', title:'Read', cadence:'daily', seed:3, n:30, pMiss:.1, mix:[.2,.4], versions:vs('1 page', '10 pages', '1 chapter')}),
-    build({id:'h4', title:'Weigh in', cadence:'weekly', seed:4, pMiss:.15, mix:[.3,.5], base:81.5, dir:-1, noise:1.4, misses:[[-5,-4]],
-      tracker:{name:'weight', unit:'kg', target:{dir:'atMost', value:80}}, versions:vs('Step on the scale', 'Log it', 'Log it and adjust the plan')}),
+    /* a goal ladder: first 100 kg, then 90, and the final goal 80. The target changes over time, the value is judged against the target in effect that week */
+    build({id:'h4', title:'Weigh in', cadence:'weekly', seed:4, pMiss:.15, mix:[.3,.5], baseAt:off => 101 - (off + 25) * .78, dir:-1, noise:1.2, misses:[[-5,-4]],
+      tracker:{name:'weight', unit:'kg', targets:[{fromOff:-25, dir:'atMost', value:100}, {fromOff:-16, dir:'atMost', value:90}, {fromOff:-7, dir:'atMost', value:80}]},
+      versions:vs('Step on the scale', 'Log it', 'Log it and adjust the plan')}),
     build({id:'h5', title:'Review finances', cadence:'monthly', seed:5, pMiss:.15, mix:[.3,.4], versions:vs('Open the bank app', 'Categorise the month', 'Categorise and budget')}),
-    build({id:'h6', title:'Call parents', cadence:'weekly', seed:6, pMiss:.25, mix:[.6,.3], versions:vs('Send a message', 'Call for 10 min', 'Call and plan a visit')})
+    build({id:'h6', title:'Call parents', cadence:'weekly', seed:6, pMiss:.25, mix:[.6,.3], versions:vs('Send a message', 'Call for 10 min', 'Call and plan a visit')}),
+    /* ended habits: never drawn in the overview, but still in history and export */
+    build({id:'h7', title:'Meditate', cadence:'daily', status:'abandoned', seed:7, n:60, pMiss:.3, mix:[.5,.3], versions:vs('1 minute', '5 minutes', '20 minutes')}),
+    build({id:'h8', title:'Run 5k', cadence:'weekly', status:'achieved', seed:8, n:20, pMiss:.1, mix:[.2,.4], base:30, dir:-1, noise:2,
+      tracker:{name:'time', unit:'min', target:{dir:'atMost', value:28}}, versions:vs('Jog 10 min', 'Jog 20 min', 'Run 5k')})
   ];
 }
 function stressHabits(){
@@ -142,21 +155,38 @@ function streakOf(pts){
   for (const p of pts){ if (p.y != null){ s++; miss = 0; } else { miss++; if (miss >= 2) s = 0; } }
   return {s, atRisk: miss === 1};
 }
-const targetHit = (h, v) => h.tracker && h.tracker.target && v != null && (h.tracker.target.dir === 'atLeast' ? v >= h.tracker.target.value : v <= h.tracker.target.value);
+/* targets are a list of dated steps; a tracker with one fixed target is just a list of one that starts at creation */
+function targetSteps(h){
+  if (!h.tracker) return [];
+  if (h.tracker.targets) return h.tracker.targets;
+  return h.tracker.target ? [{from:h.created, fromOff:-1e6, dir:h.tracker.target.dir, value:h.tracker.target.value}] : [];
+}
+const targetAt = (h, key) => targetSteps(h).filter(t => t.from <= key).pop();
+const targetHit = (h, v, key) => { const t = v != null && targetAt(h, key); return !!t && (t.dir === 'atLeast' ? v >= t.value : v <= t.value); };
+const stepDay = (h, t) => t.fromOff <= -1e5 ? -1e9 : startDay(h.cadence, t.fromOff);
+/* the steps that overlap the visible range, each with where it starts on screen */
+function visibleSteps(h, x0){
+  const st = targetSteps(h).map(t => ({...t, day:stepDay(h, t)}));
+  return st.map((t, i) => ({...t, x:Math.max(t.day, x0), end:i + 1 < st.length ? st[i + 1].day : 1})).filter(t => t.end > x0 && t.day <= 0);
+}
 
 /* ---------- state ---------- */
 const COLORS = ['#0072B2','#D55E00','#009E73','#CC79A7','#E69F00','#56B4E9','#6a3d9a','#7f7f7f','#b2182b','#2d6a4f','#8c6d31','#17becf','#e377c2','#bcbd22','#393b79','#ad494a'];
-const S = {base:seed(), stress:false, range:'30', nav:'overview', readout:null};
+const S = {base:seed(), stress:false, range:'30', nav:'overview', readout:null, scroll:null};
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const habits = () => S.stress ? S.base.concat(S.extra || (S.extra = stressHabits())) : S.base;
+const habits = () => S.stress ? S.base.concat(S.extra || (S.extra = stressHabits())) : S.base;       /* everything: history and export */
+const shown = () => habits().filter(h => h.status === 'active');                                    /* the overview: active habits only */
 const find = id => habits().find(h => h.id === id);
 const colorOf = h => COLORS[habits().indexOf(h) % COLORS.length];
 let tt;
 function toast(m){ const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(tt); tt = setTimeout(() => t.style.display = 'none', 3200); }
-function xmin(){ return S.range === '30' ? -29 : S.range === '90' ? -89 : Math.min(...habits().flatMap(h => series(h).map(p => p.day))); }
+function xmin(){ return S.range === '30' ? -29 : S.range === '90' ? -89 : Math.min(...shown().flatMap(h => series(h).map(p => p.day))); }
 
-/* ---------- svg helpers ---------- */
+/* ---------- geometry: a fixed scale, so long ranges scroll instead of shrinking ---------- */
+const PPD = 10, PADX = 10, AXW = 34;                       /* pixels per day, plot padding, pinned y-axis width */
+function geom(x0, h, xlabels){ return {plotW:(0 - x0) * PPD + 2 * PADX, h, T:8, B:h - (xlabels ? 20 : 6), x0, xlabels, X:d => PADX + (d - x0) * PPD}; }
+const MR = 4.5, HR = 5;
 function mark(level, cx, cy, r, col){
   const f = n => n.toFixed(1);
   if (level === 'elite') return `<polygon points="${f(cx)},${f(cy-r-1)} ${f(cx+r+1)},${f(cy)} ${f(cx)},${f(cy+r+1)} ${f(cx-r-1)},${f(cy)}" fill="${col}"/>`;
@@ -164,67 +194,73 @@ function mark(level, cx, cy, r, col){
   return level === 'plus' ? `<polygon points="${tri}" fill="${col}"/>` : `<polygon points="${tri}" fill="var(--card)" stroke="${col}" stroke-width="1.5"/>`;
 }
 const cross = (cx, cy, r) => `<path class="x" d="M${(cx-r).toFixed(1)},${(cy-r).toFixed(1)}L${(cx+r).toFixed(1)},${(cy+r).toFixed(1)}M${(cx+r).toFixed(1)},${(cy-r).toFixed(1)}L${(cx-r).toFixed(1)},${(cy+r).toFixed(1)}"/>`;
-const MR = () => S.range === '30' ? 4.5 : S.range === '90' ? 3 : 2;
-const HR = () => S.range === '30' ? 9 : S.range === '90' ? 6 : 4;
-function xaxis(f, x0, X, labels){
-  const step = S.range === '30' ? 7 : S.range === '90' ? 30 : 60, out = [];
-  for (let d = 0; d >= x0; d -= step) out.push(`<line class="grid" x1="${X(d)}" y1="${f.T}" x2="${X(d)}" y2="${f.B}"/>${labels ? `<text x="${X(d)}" y="${f.B + 12}" text-anchor="middle">${dlabel(d)}</text>` : ''}`);
+function xaxis(g){
+  const out = [];
+  for (let d = 0; d >= g.x0; d -= 7) out.push(`<line class="grid" x1="${g.X(d)}" y1="${g.T}" x2="${g.X(d)}" y2="${g.B}"/>${g.xlabels ? `<text x="${g.X(d)}" y="${g.B + 12}" text-anchor="middle">${dlabel(d)}</text>` : ''}`);
   return out.join('');
 }
 const pathOf = (run, X, Y) => 'M' + run.map(p => `${X(p.day).toFixed(1)},${Y(p.y).toFixed(1)}`).join('L');
 const selKey = h => S.readout && S.readout.hid === h.id ? S.readout.key : null;
-const hit = (h, p, cx, cy) => `<circle r="${HR()}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" fill="transparent" data-act="pt" data-h="${h.id}" data-k="${p.key}"/>`;
+const hitC = (h, p, cx, cy) => `<circle r="${HR}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" fill="transparent" data-act="pt" data-h="${h.id}" data-k="${p.key}"/>`;
+/* a chart row: the y-axis stays put, the plot scrolls, and every plot scrolls together */
+const chartRow = (g, axis, plot) => `<div class="row"><svg class="ax" width="${AXW}" height="${g.h}">${axis}</svg><div class="scroller"><svg width="${g.plotW}" height="${g.h}" viewBox="0 0 ${g.plotW} ${g.h}">${plot}</svg></div></div>`;
 
 /* ---------- progress chart: a point plot per habit, small multiples on a shared x-axis ---------- */
-const YMIN = -3;                                   /* the lane below mini where a missed period gets its red X */
-function progressSVG(h, x0, o){
-  const f = {w:360, h:o.h, L:34, R:352, T:8, B:o.h - (o.xlabels ? 20 : 6)};
-  const X = d => f.L + (d - x0) / (0 - x0) * (f.R - f.L), Y = v => f.B - (v - YMIN) / (14 - YMIN) * (f.B - f.T);
-  const grid = LV.map(l => `<line class="grid" x1="${f.L}" y1="${Y(WEIGHT[l]).toFixed(1)}" x2="${f.R}" y2="${Y(WEIGHT[l]).toFixed(1)}"/><text class="lab" x="${f.L - 4}" y="${(Y(WEIGHT[l]) + 3).toFixed(1)}" text-anchor="end">${SYM[l]}</text>`).join('')
-    + `<line class="grid" x1="${f.L}" y1="${Y(-1.5 + 1.5).toFixed(1)}" x2="${f.R}" y2="${Y(0).toFixed(1)}"/><text class="lab" x="${f.L - 4}" y="${(Y(-1.5) + 3).toFixed(1)}" text-anchor="end" style="fill:var(--bad)">✕</text>`;
-  const sel = selKey(h), r = MR();
+const YMIN = -3;                                           /* the lane below mini where a missed period gets its red X */
+function progressRow(h, x0, h_px, xlabels){
+  const g = geom(x0, h_px, xlabels), Y = v => g.B - (v - YMIN) / (14 - YMIN) * (g.B - g.T);
+  const axis = LV.map(l => `<text class="lab" x="${AXW - 4}" y="${(Y(WEIGHT[l]) + 3).toFixed(1)}" text-anchor="end">${SYM[l]}</text>`).join('') + `<text class="lab" x="${AXW - 4}" y="${(Y(-1.5) + 3).toFixed(1)}" text-anchor="end" style="fill:var(--bad)">✕</text>`;
+  const grid = LV.map(l => `<line class="grid" x1="0" y1="${Y(WEIGHT[l]).toFixed(1)}" x2="${g.plotW}" y2="${Y(WEIGHT[l]).toFixed(1)}"/>`).join('') + `<line class="grid" x1="0" y1="${Y(0).toFixed(1)}" x2="${g.plotW}" y2="${Y(0).toFixed(1)}"/>`;
+  const sel = selKey(h);
   const dots = series(h).filter(p => p.day >= x0).map(p => {
-    const cx = X(p.day), cy = p.y == null ? Y(-1.5) : Y(p.y);
-    return `${p.y == null ? cross(cx, cy, Math.max(2, r - 1)) : mark(p.level, cx, cy, r, colorOf(h))}${sel === p.key ? `<circle class="sel" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r + 4}"/>` : ''}${hit(h, p, cx, cy)}`;
+    const cx = g.X(p.day), cy = p.y == null ? Y(-1.5) : Y(p.y);
+    return `${p.y == null ? cross(cx, cy, MR - 1) : mark(p.level, cx, cy, MR, colorOf(h))}${sel === p.key ? `<circle class="sel" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${MR + 4}"/>` : ''}${hitC(h, p, cx, cy)}`;
   }).join('');
-  return `<svg viewBox="0 0 360 ${o.h}">${xaxis(f, x0, X, o.xlabels)}${grid}${dots}</svg>`;
+  return chartRow(g, axis, xaxis(g) + grid + dots);
 }
 function rangeChips(){
   return `<div class="chips">${[['30','30 days'],['90','90 days'],['all','All']].map(([k, t]) => `<button class="chip ${S.range === k ? 'on' : ''}" data-act="range" data-v="${k}">${t}</button>`).join('')}</div>`;
 }
 function badge(pts){ const {s, atRisk} = streakOf(pts); return `<span class="streak ${atRisk ? 'risk' : ''}">🔥${s}${atRisk ? ' at risk' : ''}</span>`; }
 function progress(x0){
-  const hs = habits();
+  const hs = shown();
   return `<div class="card"><h2>Progress <small>△ mini · ▲ plus · ◆ elite · ✕ missed</small></h2>${hs.map((h, i) => {
-    const all = series(h), missed = all.filter(p => p.day >= x0 && p.y == null).length;
-    return `<div style="margin-top:6px"><div class="hd"><b style="font-size:13px"><span class="dot" style="background:${colorOf(h)}"></span> ${esc(h.title)}</b><span>${missed ? `<span class="missn">${missed} missed</span> ` : ''}${badge(all)}</span></div>${progressSVG(h, x0, {h:i === hs.length - 1 ? 110 : 90, xlabels:i === hs.length - 1})}</div>`;
+    const all = series(h), missed = all.filter(p => p.day >= x0 && p.y == null).length, last = i === hs.length - 1;
+    return `<div style="margin-top:6px"><div class="hd"><b style="font-size:13px"><span class="dot" style="background:${colorOf(h)}"></span> ${esc(h.title)}</b><span>${missed ? `<span class="missn">${missed} missed</span> ` : ''}${badge(all)}</span></div>${progressRow(h, x0, last ? 110 : 90, last)}</div>`;
   }).join('')}</div>`;
 }
 
 /* ---------- tracked-value chart: still a line, breaks at missed periods ---------- */
-function valueSVG(h, x0){
+function valueRow(h, x0){
   const pts = series(h).filter(p => p.day >= x0).map(p => ({...p, y:p.value == null ? null : p.value}));
-  const vals = pts.map(p => p.y).filter(v => v != null), t = h.tracker.target;
+  const vals = pts.map(p => p.y).filter(v => v != null), steps = visibleSteps(h, x0);
   if (!vals.length) return '<div class="dim" style="padding:12px 4px">No values in this range</div>';
-  const lo = Math.min(...vals, t ? +t.value : Infinity) - .5, hi = Math.max(...vals, t ? +t.value : -Infinity) + .5;
-  const f = {w:360, h:150, L:34, R:352, T:10, B:130};
-  const X = d => f.L + (d - x0) / (0 - x0) * (f.R - f.L), Y = v => f.B - (v - lo) / (hi - lo) * (f.B - f.T);
-  const col = colorOf(h);
-  const ticks = [lo, (lo + hi) / 2, hi].map(v => `<line class="grid" x1="${f.L}" y1="${Y(v).toFixed(1)}" x2="${f.R}" y2="${Y(v).toFixed(1)}"/><text class="lab" x="${f.L - 4}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end">${v.toFixed(1)}</text>`).join('');
-  const tgt = t ? `<line class="tgt" x1="${f.L}" y1="${Y(+t.value).toFixed(1)}" x2="${f.R}" y2="${Y(+t.value).toFixed(1)}"/><text x="${f.R}" y="${(Y(+t.value) - 3).toFixed(1)}" text-anchor="end" style="fill:var(--ok)">${t.dir === 'atLeast' ? '≥' : '≤'} ${t.value} ${esc(h.tracker.unit)}</text>` : '';
-  const runs = segments(pts).map(run => `<path d="${pathOf(run, X, Y)}" fill="none" stroke="${col}" stroke-width="1.8" stroke-linejoin="round"/>`).join('');
+  const lo = Math.min(...vals, ...steps.map(s => +s.value)) - .5, hi = Math.max(...vals, ...steps.map(s => +s.value)) + .5;
+  const g = geom(x0, 150, true); g.B = 130; g.T = 10;
+  const Y = v => g.B - (v - lo) / (hi - lo) * (g.B - g.T), col = colorOf(h);
+  const ticks = [lo, (lo + hi) / 2, hi];
+  const axis = ticks.map(v => `<text class="lab" x="${AXW - 4}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end">${v.toFixed(1)}</text>`).join('');
+  const grid = ticks.map(v => `<line class="grid" x1="0" y1="${Y(v).toFixed(1)}" x2="${g.plotW}" y2="${Y(v).toFixed(1)}"/>`).join('');
+  /* the target is a stepped line: flat while a target is in effect, a vertical join where it changes */
+  const tgt = steps.map((s, i) => {
+    const y = Y(+s.value).toFixed(1), x1 = g.X(s.x), x2 = i === steps.length - 1 ? g.plotW : g.X(steps[i + 1].x), txt = `${s.dir === 'atLeast' ? '≥' : '≤'} ${s.value} ${esc(h.tracker.unit)}`;
+    const join = i > 0 ? `<line class="tgt" x1="${x1}" y1="${Y(+steps[i - 1].value).toFixed(1)}" x2="${x1}" y2="${y}"/>` : '';
+    const label = steps.length === 1 ? `<text x="${g.plotW - 4}" y="${(+y - 3).toFixed(1)}" text-anchor="end" style="fill:var(--ok)">${txt}</text>` : `<text x="${x1 + 4}" y="${(+y - 3).toFixed(1)}" style="fill:var(--ok)">${txt}</text>`;
+    return `<line class="tgt" x1="${x1}" y1="${y}" x2="${x2}" y2="${y}"/>${join}${label}`;
+  }).join('');
+  const runs = segments(pts).map(run => `<path d="${pathOf(run, g.X, Y)}" fill="none" stroke="${col}" stroke-width="1.8" stroke-linejoin="round"/>`).join('');
   const sel = selKey(h);
   const dots = pts.map(p => {
-    const cx = X(p.day);
-    if (p.level == null) return `${cross(cx, f.B - 5, Math.max(2, MR() - 1))}${hit(h, p, cx, f.B - 5)}`;          /* missed: X on the baseline */
-    if (p.y == null) return '';                                                                                    /* checked in without a value */
-    const cy = Y(p.y), ok = targetHit(h, p.y);
-    return `${ok ? `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${MR() + 3}" fill="none" stroke="var(--ok)" stroke-width="1.2"/>` : ''}${mark(p.level, cx, cy, MR(), col)}${sel === p.key ? `<circle class="sel" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${MR() + 5}"/>` : ''}${hit(h, p, cx, cy)}`;
+    const cx = g.X(p.day);
+    if (p.level == null) return `${cross(cx, g.B - 5, MR - 1)}${hitC(h, p, cx, g.B - 5)}`;                       /* missed: X on the baseline */
+    if (p.y == null) return '';                                                                                   /* checked in without a value */
+    const cy = Y(p.y), ok = targetHit(h, p.y, p.key);
+    return `${ok ? `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${MR + 3}" fill="none" stroke="var(--ok)" stroke-width="1.2"/>` : ''}${mark(p.level, cx, cy, MR, col)}${sel === p.key ? `<circle class="sel" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${MR + 5}"/>` : ''}${hitC(h, p, cx, cy)}`;
   }).join('');
-  return `<svg viewBox="0 0 360 ${f.h}">${xaxis(f, x0, X, true)}${ticks}${tgt}${runs}${dots}</svg>`;
+  return chartRow(g, axis, xaxis(g) + grid + tgt + runs + dots);
 }
 function valueCharts(x0){
-  return S.base.filter(h => h.tracker).map(h => `<div class="card"><h2>${esc(h.tracker.name)} (${esc(h.tracker.unit)}) <small>${esc(h.title)}${h.tracker.target ? ' · ring = target hit' : ''}</small></h2>${valueSVG(h, x0)}</div>`).join('');
+  return shown().filter(h => h.tracker).map(h => `<div class="card"><h2>${esc(h.tracker.name)} (${esc(h.tracker.unit)}) <small>${esc(h.title)}${targetSteps(h).length > 1 ? ' · target steps down, ring = hit' : targetSteps(h).length ? ' · ring = target hit' : ''}</small></h2>${valueRow(h, x0)}</div>`).join('');
 }
 
 /* ---------- readout, export, render ---------- */
@@ -236,7 +272,8 @@ function readout(){
   const when = h.cadence === 'daily' ? p.key : `${p.key} (from ${dlabel(p.day)})`;
   if (p.level == null) return `<div class="readout"><b>${esc(h.title)}</b> · ${when}<br><span class="missn">✕ missed</span></div>`;
   const v = h.versions.find(v => v.id === p.version);
-  const val = p.value != null ? ` · <b>${p.value} ${esc(h.tracker.unit)}</b>${targetHit(h, p.value) ? ' <span class="streak">✓ target hit</span>' : ''}` : '';
+  const tg = p.value != null && targetAt(h, p.key);
+  const val = p.value != null ? ` · <b>${p.value} ${esc(h.tracker.unit)}</b>${tg ? ` <span class="${targetHit(h, p.value, p.key) ? 'streak' : 'dim'}">${targetHit(h, p.value, p.key) ? '✓ hit' : 'missed'} target ${tg.dir === 'atLeast' ? '≥' : '≤'} ${tg.value}</span>` : ''}` : '';
   return `<div class="readout"><b>${esc(h.title)}</b> · ${when}<br>${SYM[p.level]} ${p.level}${v ? ` · ${esc(v.text)}` : ''}${val}</div>`;
 }
 function exportKB(){
@@ -246,8 +283,9 @@ function exportKB(){
   return {kb:(json.length / 1024).toFixed(1), n:data.habits.reduce((a, h) => a + h.tracked.length, 0)};
 }
 function overview(){
-  const x0 = xmin();
+  const x0 = xmin(), ended = habits().length - shown().length;
   return `<div class="controls">${rangeChips()}<label class="dim" style="font-size:13px"><input type="checkbox" data-act="stress" ${S.stress ? 'checked' : ''}> 10 more habits</label></div>
+    ${ended ? `<div class="note dim">${ended} ended habit${ended > 1 ? 's' : ''} hidden here, still in the export. Swipe the charts sideways.</div>` : ''}
     ${readout()}${progress(x0)}${valueCharts(x0)}<button class="primary" data-act="export">Export JSON</button>`;
 }
 function render(){
@@ -257,19 +295,27 @@ function render(){
     ${S.nav === 'overview' ? overview() : '<div class="card dim">The Habits screen is the check-in prototype (branch prototype/ux). This prototype only covers the Overview.</div>'}</div>
     <div class="nav"><button class="${S.nav === 'habits' ? 'on' : ''}" data-act="nav" data-v="habits">Habits</button><button class="${S.nav === 'overview' ? 'on' : ''}" data-act="nav" data-v="overview">Overview</button></div>`;
   window.scrollTo && window.scrollTo(0, y);
+  document.querySelectorAll('.scroller').forEach(s => { s.scrollLeft = S.scroll == null ? s.scrollWidth : S.scroll; });   /* open on today */
 }
 const ACT = {
   nav: t => { S.nav = t.dataset.v; },
-  range: t => { S.range = t.dataset.v; S.readout = null; },
+  range: t => { S.range = t.dataset.v; S.readout = null; S.scroll = null; },
   stress: t => { S.stress = t.checked; S.readout = null; },
   pt: t => { S.readout = {hid:t.dataset.h, key:t.dataset.k}; },
-  export: () => { const e = exportKB(); toast(`Would hand ${e.kb} KB of JSON (${e.n} entries) to the share sheet. Android intents are reported to fail around 1 MB, so check this in the build spike.`); }
+  export: () => { const e = exportKB(); toast(`Would hand ${e.kb} KB of JSON (${e.n} entries, ended habits included) to the share sheet. Android intents are reported to fail around 1 MB, so check this in the build spike.`); }
 };
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-act]'); if (!t) return;
   const fn = ACT[t.dataset.act]; if (!fn) return;
   fn(t, e); render();
 });
+let syncing = false;                                       /* scroll events do not bubble, so listen in the capture phase */
+document.addEventListener('scroll', e => {
+  const t = e.target; if (syncing || !t.classList || !t.classList.contains('scroller')) return;
+  syncing = true; S.scroll = t.scrollLeft;
+  document.querySelectorAll('.scroller').forEach(s => { if (s !== t) s.scrollLeft = t.scrollLeft; });
+  syncing = false;
+}, true);
 render();
 </script>
 </body>
