@@ -8,7 +8,7 @@
 
 **Rolling window**: The 15 periods shown for a cadence: 7 past, the current one, 7 future.
 
-**Version**: A concrete way of doing a habit, belonging to exactly one level. A habit has at least one version per level. A version can be archived, after which it stays in history.
+**Version**: A concrete way of doing a habit, belonging to exactly one level. A habit has at least one version per level. A version can be archived, after which it stays in history and can no longer be chosen. The last active version of a level cannot be archived.
 
 **Level**: How far the user went in a period: mini, plus or elite. Each has a progress weight (5, 8, 13).
 
@@ -20,14 +20,16 @@
 
 **Tracker**: An optional measurement attached to a habit: a name, a unit and an optional target.
 
-**Target**: The value a tracker is compared against, e.g. sleep above 8 hours.
+**Target**: The value a tracker is compared against, with a direction: at least or at most, e.g. sleep at least 8 hours. It marks whether a value hit the target and never decides the level.
 
-**Streak**: The number of done periods since the last reset. A single missed period is tolerated; two consecutive missed periods reset it to zero.
+**Streak**: The number of done periods since the last reset. A single missed period is tolerated; two consecutive missed periods reset it to zero. Inactive gaps are skipped, so misses either side of a gap count as consecutive.
+
+**At risk**: A streak that has absorbed one tolerated miss, so one more miss resets it. It clears at the next done period.
 
 **Showed up**: The per-period summary across all active habits of a cadence: how many were done out of how many there were.
 
-**Active / Achieved / Abandoned**: The status of a habit. Achieved and abandoned habits leave the tracking view but stay in history and export. Both can be reactivated.
+**Active / Achieved / Abandoned**: The status of a habit. Achieved and abandoned habits leave the tracking view but stay in history and export. Both can be reactivated. A change of status takes effect from the next period; the period in which it happens still accepts check-ins. A habit is never deleted.
 
-**Inactive gap**: A period during which a habit was not active. It counts as neither done nor missed.
+**Inactive gap**: A period during which a habit was not active: before the period it was created in, or after it was achieved or abandoned until reactivated. It counts as neither done nor missed.
 
 **Backfill**: Setting, changing or clearing a check-in for a past period inside the rolling window.
