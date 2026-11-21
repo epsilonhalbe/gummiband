@@ -3,14 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PROTOTYPE - gummiband check-in UX</title>
+<title>PROTOTYPE - gummiband check-in UX (variant B)</title>
 <!--
   PROTOTYPE, throwaway. Question (issue "Check-in and habit-definition UX"):
   how should the habit form, the per-cadence grid and the tap-a-cell check-in flow behave?
-  Three structurally different variants, switch with the bar at the bottom, the arrow keys or ?variant=A|B|C.
-    A  Table + sheet     grid as a table (row per habit), tap opens a bottom sheet, form = one scrolling page
-    B  Cards + inline    card per habit with a strip of periods, tap expands inline and saves immediately, form = wizard
-    C  Transposed + cycle  row per PERIOD (deviates from idea doc on purpose), tap cycles the level, docked panel, form = accordions
+  Answer: variant B, cards with a strip of periods, inline auto-saving check-in, 3-step wizard form.
+  Variants A (table + sheet) and C (transposed + cycle) are in this branch's history (commit 24e1e92).
   State lives in memory only. "Today" is fixed to Sat 2026-11-21 so the data is stable.
 -->
 <style>
@@ -19,7 +17,7 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.35 system-ui,sans-serif}
 button,input,select,textarea{font:inherit;color:inherit}
-.phone{max-width:430px;margin:0 auto;min-height:100vh;padding:0 0 150px}
+.phone{max-width:430px;margin:0 auto;min-height:100vh;padding:0 0 100px}
 .banner{background:#fff3c4;color:#5a4500;font-size:12px;padding:4px 10px;text-align:center}
 .top{display:flex;align-items:center;justify-content:space-between;padding:12px 14px 6px}
 .top h1{font-size:18px;margin:0}
@@ -29,14 +27,6 @@ button,input,select,textarea{font:inherit;color:inherit}
 .dim{color:var(--dim)} .miss{color:var(--bad)} .lv-mini,.lv-plus{color:var(--acc)} .lv-elite{color:var(--elite)}
 .streak{font-size:12px;color:var(--ok);white-space:nowrap} .streak.risk{color:var(--warn)}
 .scroller{overflow:auto;-webkit-overflow-scrolling:touch}
-table.grid{border-collapse:collapse;min-width:100%}
-table.grid th,table.grid td{padding:0;text-align:center;font-weight:400;border-bottom:1px solid var(--line)}
-table.grid th{font-size:11px;color:var(--dim);padding:4px 0}
-table.grid th.cur,table.grid td.cur{background:var(--cur)}
-.sticky{position:sticky;left:0;background:var(--bg);z-index:2;text-align:left!important;padding:6px 10px!important;min-width:128px;max-width:128px;border-right:1px solid var(--line)}
-.cell{width:40px;min-width:40px;height:46px;font-size:19px;cursor:pointer}
-.cell.fut{opacity:.35} .cell.sel{outline:2px solid var(--acc);outline-offset:-2px}
-tr.showed td{font-size:12px;color:var(--dim);height:30px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:10px 14px;padding:10px 0 6px}
 .card .hd{display:flex;justify-content:space-between;align-items:center;padding:0 12px 6px;gap:8px}
 .strip{display:flex}
@@ -50,24 +40,15 @@ tr.showed td{font-size:12px;color:var(--dim);height:30px}
 .stepper{display:flex;align-items:center;gap:8px}
 .stepper input{width:80px;text-align:center}
 input,select,textarea{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:8px;width:100%}
-.stepper input,input[type=checkbox],input[type=radio]{width:auto}
+.stepper input,input[type=checkbox]{width:auto}
 .primary{background:var(--acc);color:#fff;border:0;border-radius:10px;padding:9px 16px}
 .ghost{background:none;border:1px solid var(--line);border-radius:10px;padding:8px 14px}
 .link{background:none;border:0;color:var(--acc);padding:4px 0;cursor:pointer}
 .danger{color:var(--bad)}
-.fab{position:fixed;right:max(14px,calc(50% - 201px));bottom:64px;width:52px;height:52px;border-radius:50%;background:var(--acc);color:#fff;border:0;font-size:28px;box-shadow:0 3px 10px rgba(0,0,0,.3);z-index:20}
-.vbar{position:fixed;left:50%;bottom:10px;transform:translateX(-50%);background:#111;color:#fff;border-radius:999px;padding:6px 10px;display:flex;gap:12px;align-items:center;font-size:13px;box-shadow:0 2px 10px rgba(0,0,0,.4);z-index:90}
-.vbar button{background:none;border:0;color:#fff;font-size:20px;padding:0 6px;cursor:pointer}
-.backdrop{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:40}
-.sheet{position:fixed;left:50%;transform:translateX(-50%);bottom:0;width:100%;max-width:430px;max-height:80vh;overflow:auto;background:var(--card);border-radius:18px 18px 0 0;padding:16px 16px 70px;z-index:41}
-.sheet h3{margin:0 0 2px} .lvbtns{display:flex;gap:8px;margin:12px 0}
-.lvbtns button{flex:1;padding:12px 4px;border:1px solid var(--line);background:var(--bg);border-radius:12px;font-size:15px}
-.lvbtns button b{display:block;font-size:24px;font-weight:400}
-.lvbtns button.on{border-color:var(--acc);outline:2px solid var(--acc)} .lvbtns button.on.e{border-color:var(--elite);outline-color:var(--elite)}
+.fab{position:fixed;right:max(14px,calc(50% - 201px));bottom:16px;width:52px;height:52px;border-radius:50%;background:var(--acc);color:#fff;border:0;font-size:28px;box-shadow:0 3px 10px rgba(0,0,0,.3);z-index:20}
 .opt{display:flex;gap:8px;padding:8px 0;align-items:flex-start}
-.dock{position:fixed;left:50%;transform:translateX(-50%);bottom:50px;width:100%;max-width:430px;background:var(--card);border-top:1px solid var(--line);padding:10px 14px;z-index:30;box-shadow:0 -4px 12px rgba(0,0,0,.15)}
 .overlay{position:fixed;inset:0;background:var(--bg);z-index:60;overflow:auto}
-.formwrap{max-width:430px;margin:0 auto;padding:0 14px 140px}
+.formwrap{max-width:430px;margin:0 auto;padding:0 14px 60px}
 .formwrap header{display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;background:var(--bg);padding:12px 0;z-index:5}
 label.f{display:block;margin:10px 0} label.f span{display:block;font-size:12px;color:var(--dim);margin-bottom:3px}
 .fsec{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 12px 12px;margin:10px 0}
@@ -77,9 +58,8 @@ label.f{display:block;margin:10px 0} label.f span{display:block;font-size:12px;c
 .vrow{display:flex;gap:6px;margin:5px 0} .vrow button{white-space:nowrap}
 .errs{background:#fde4e4;color:#8a1c1c;border-radius:10px;padding:8px 12px;margin:10px 0}
 .steps{display:flex;gap:6px;margin:4px 0 10px} .steps i{flex:1;height:5px;border-radius:3px;background:var(--line)} .steps i.on{background:var(--acc)}
-details.acc{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:10px 0;padding:4px 12px} details.acc summary{padding:10px 0;font-weight:600;cursor:pointer}
 details.ended{margin:14px;color:var(--dim)} details.ended div{display:flex;justify-content:space-between;padding:6px 0}
-#toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:#111;color:#fff;border-radius:10px;padding:8px 14px;font-size:13px;z-index:100;display:none;max-width:90%}
+#toast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:#111;color:#fff;border-radius:10px;padding:8px 14px;font-size:13px;z-index:100;display:none;max-width:90%}
 </style>
 </head>
 <body>
@@ -125,11 +105,6 @@ function streak(h){
   }
   return {s, atRisk: miss === 1};
 }
-function showedUp(list, p){
-  if (p.off > 0) return '';
-  const ex = list.filter(h => p.key >= h.created);
-  return ex.length ? `${ex.filter(h => h.checkins[p.key]).length}/${ex.length}` : '';
-}
 const activeVersions = (h, lv) => h.versions.filter(v => v.level === lv && !v.archived);
 const hasValues = h => Object.values(h.checkins).some(c => c.value != null);
 const targetHit = (h, v) => h.tracker && h.tracker.target && v !== '' && v != null && !isNaN(v) &&
@@ -172,17 +147,13 @@ function seed(){
 }
 
 /* ---------- state ---------- */
-const NAMES = {A:'Table + sheet', B:'Cards + inline', C:'Transposed + cycle'};
-const S = {habits:seed(), variant:'A', tab:'daily', sel:null, draft:null, form:null};
-const qv = new URLSearchParams(location.search).get('variant');
-if (qv && NAMES[qv]) S.variant = qv;
+const S = {habits:seed(), tab:'daily', sel:null, draft:null, form:null};
 const saved = {};
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const find = id => S.habits.find(h => h.id === id);
 let tt;
 function toast(m){ const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(tt); tt = setTimeout(() => t.style.display = 'none', 2200); }
-const autoCommit = () => S.variant !== 'A';
 
 function ctx(){
   if (!S.sel) return null;
@@ -191,28 +162,21 @@ function ctx(){
 }
 function selectCell(hid, key){
   const h = find(hid), p = windowPeriods(h.cadence).find(p => p.key === key), st = cellState(h, p);
-  if (st === 'future'){ toast('Future periods are read-only'); return false; }
-  if (st === 'gap'){ toast('Before this habit started'); return false; }
+  if (st === 'future'){ toast('Future periods are read-only'); return; }
+  if (st === 'gap'){ toast('Before this habit started'); return; }
   const c = h.checkins[key];
   S.sel = {hid, key};
   S.draft = c ? {level:c.level, version:c.version, value:c.value == null ? '' : String(c.value)} : {level:null, version:null, value:''};
-  return true;
 }
 function setLevel(lv){
   const {h} = ctx(), d = S.draft;
   d.level = lv;
   if (!activeVersions(h, lv).some(v => v.id === d.version)) d.version = activeVersions(h, lv)[0].id;
-  if (autoCommit()) commitDraft();
-}
-function commitDraft(){ const {h} = ctx(); commit(h, S.sel.key, S.draft.level, S.draft.version, S.draft.value); }
-function cycle(){
-  const {h} = ctx(), cur = h.checkins[S.sel.key], next = {undefined:'mini', mini:'plus', plus:'elite', elite:null}[cur && cur.level];
-  S.draft = {level:next, version:null, value:cur && cur.value != null ? String(cur.value) : ''};
-  if (next) S.draft.version = activeVersions(h, next)[0].id;
   commitDraft();
 }
+function commitDraft(){ const {h} = ctx(); commit(h, S.sel.key, S.draft.level, S.draft.version, S.draft.value); }
 
-/* ---------- shared view bits ---------- */
+/* ---------- grid: a card per habit with a strip of periods; tapping a cell expands the check-in inline and saves as you tap ---------- */
 function sym(h, p){
   const st = cellState(h, p), c = h.checkins[p.key];
   if (st === 'done') return `<span class="lv-${c.level}">${SYM[c.level]}</span>`;
@@ -222,72 +186,33 @@ function sym(h, p){
 }
 function badge(h){ const {s, atRisk} = streak(h); return `<span class="streak ${atRisk ? 'risk' : ''}">🔥${s}${atRisk ? ' at risk' : ''}</span>`; }
 const cellCls = (h, p) => `${p.off === 0 ? 'cur' : ''} ${p.off > 0 ? 'fut' : ''} ${S.sel && S.sel.hid === h.id && S.sel.key === p.key ? 'sel' : ''}`;
-const cellAttr = (h, p) => `data-act="cell" data-h="${h.id}" data-k="${p.key}"`;
 function endedList(){
   const e = S.habits.filter(h => h.cadence === S.tab && h.status !== 'active');
   if (!e.length) return '';
   return `<details class="ended"><summary>Ended habits (${e.length}), kept in history and export</summary>${e.map(h => `<div><span>${esc(h.title)} · ${h.status}</span><button class="link" data-act="react" data-h="${h.id}">Reactivate</button></div>`).join('')}</details>`;
 }
 function targetText(h){ const t = h.tracker && h.tracker.target; return t ? `target ${t.dir === 'atLeast' ? '≥' : '≤'} ${t.value} ${esc(h.tracker.unit)}` : ''; }
-function valueField(h, attr){
+function valueField(h){
   if (!h.tracker) return '';
   const v = S.draft.value, hit = targetHit(h, v);
   return `<div style="margin-top:8px"><span class="dim">${esc(h.tracker.name)} (${esc(h.tracker.unit)}) ${targetText(h)}</span>
-    <div class="stepper"><button class="ghost" data-act="vstep" data-d="-0.5">−</button><input ${attr} type="number" step="0.5" inputmode="decimal" value="${esc(v)}"><button class="ghost" data-act="vstep" data-d="0.5">+</button>${hit ? '<span class="streak">✓ target hit</span>' : ''}</div></div>`;
+    <div class="stepper"><button class="ghost" data-act="vstep" data-d="-0.5">−</button><input data-act="val" type="number" step="0.5" inputmode="decimal" value="${esc(v)}"><button class="ghost" data-act="vstep" data-d="0.5">+</button>${hit ? '<span class="streak">✓ target hit</span>' : ''}</div></div>`;
 }
-
-/* ---------- variant A: table + sheet ---------- */
-function viewA(list){
-  const ps = windowPeriods(S.tab);
-  return `<div class="scroller" data-scroll="A"><table class="grid"><thead><tr><th class="sticky"></th>${ps.map(p => `<th class="${p.off === 0 ? 'cur' : ''}" ${p.off === 0 ? 'data-cur' : ''}>${p.sub}<br>${p.label}</th>`).join('')}</tr></thead><tbody>
-    ${list.map(h => `<tr><td class="sticky" data-act="edit" data-h="${h.id}"><b>${esc(h.title)}</b> ✎<br>${badge(h)}</td>${ps.map(p => `<td class="cell ${cellCls(h, p)}" ${cellAttr(h, p)}>${sym(h, p)}</td>`).join('')}</tr>`).join('')}
-    <tr class="showed"><td class="sticky">Showed up</td>${ps.map(p => `<td class="${p.off === 0 ? 'cur' : ''}">${showedUp(list, p)}</td>`).join('')}</tr></tbody></table></div>
-    ${endedList()}${sheetA()}`;
-}
-function sheetA(){
-  const c = ctx(); if (!c) return '';
-  const {h, p} = c, d = S.draft, existing = h.checkins[S.sel.key];
-  const vers = d.level ? h.versions.filter(v => v.level === d.level && (!v.archived || v.id === d.version)) : [];
-  return `<div class="backdrop" data-act="close"></div><div class="sheet">
-    <h3>${esc(h.title)} · ${p.sub} ${p.label}</h3><div class="dim">${p.off === 0 ? 'this period' : 'backfill'} · ${existing ? 'logged ' + existing.level : cellState(h, p)}</div>
-    <div class="lvbtns">${LV.map(l => `<button class="${d.level === l ? 'on' : ''} ${l === 'elite' ? 'e' : ''}" data-act="lvl" data-v="${l}"><b class="lv-${l}">${SYM[l]}</b>${l}</button>`).join('')}</div>
-    ${vers.map(v => `<label class="opt"><input type="radio" name="ver" data-act="ver" data-v="${v.id}" ${d.version === v.id ? 'checked' : ''}><span>${esc(v.text)}${v.archived ? ' <span class="dim">(deleted)</span>' : ''}</span></label>`).join('')}
-    ${d.level ? valueField(h, 'data-act="val"') : ''}
-    <div style="display:flex;gap:8px;margin-top:16px"><button class="primary" data-act="save" ${d.level ? '' : 'disabled'}>Save</button>${existing ? '<button class="ghost danger" data-act="clear">Clear</button>' : ''}<button class="ghost" data-act="close">Cancel</button></div></div>`;
-}
-
-/* ---------- variant B: cards + inline ---------- */
-function viewB(list){
-  const ps = windowPeriods(S.tab);
-  const strip = (key, cells) => `<div class="scroller" data-scroll="${key}"><div class="strip">${cells}</div></div>`;
-  return `${list.map(h => `<div class="card"><div class="hd"><div><b>${esc(h.title)}</b> ${badge(h)}</div><button class="link" data-act="edit" data-h="${h.id}">✎ Edit</button></div>
-      ${strip('B-' + h.id, ps.map(p => `<div class="scell ${cellCls(h, p)}" ${p.off === 0 ? 'data-cur' : ''} ${cellAttr(h, p)}><small>${p.sub} ${p.label}</small><span>${sym(h, p)}</span></div>`).join(''))}
-      ${S.sel && S.sel.hid === h.id ? inlineB(h) : ''}</div>`).join('')}${endedList()}`;
-}
-function inlineB(h){
+function inline(h){
   const d = S.draft, c = ctx(); if (!c) return '';
   return `<div class="inline"><div class="dim">${esc(h.title)} · ${c.p.sub} ${c.p.label} · saves as you tap</div>
     <div class="chips">${LV.map(l => `<button class="chip ${d.level === l ? 'on' : ''} ${l === 'elite' ? 'e' : ''}" data-act="lvl" data-v="${l}">${SYM[l]} ${l}</button>`).join('')}</div>
-    ${d.level ? `<div class="chips">${h.versions.filter(v => v.level === d.level && (!v.archived || v.id === d.version)).map(v => `<button class="chip ${d.version === v.id ? 'on' : ''}" data-act="ver" data-v="${v.id}">${esc(v.text)}</button>`).join('')}</div>${valueField(h, 'data-act="val"')}` : '<div class="dim">Pick a level</div>'}
+    ${d.level ? `<div class="chips">${h.versions.filter(v => v.level === d.level && (!v.archived || v.id === d.version)).map(v => `<button class="chip ${d.version === v.id ? 'on' : ''}" data-act="ver" data-v="${v.id}">${esc(v.text)}</button>`).join('')}</div>${valueField(h)}` : '<div class="dim">Pick a level</div>'}
     <div style="display:flex;justify-content:space-between;margin-top:8px"><button class="link danger" data-act="clear">Clear</button><button class="link" data-act="close">Done</button></div></div>`;
 }
-
-/* ---------- variant C: transposed + cycle + docked panel ---------- */
-function viewC(list){
+function grid(list){
   const ps = windowPeriods(S.tab);
-  return `<div class="scroller" data-scroll="C"><table class="grid"><thead><tr><th class="sticky" style="min-width:64px;max-width:64px"></th>${list.map(h => `<th data-act="edit" data-h="${h.id}" style="min-width:76px;padding:4px"><b style="color:var(--ink);font-size:12px">${esc(h.title)}</b><br>${badge(h)}</th>`).join('')}<th style="min-width:46px">all</th></tr></thead><tbody>
-    ${ps.map(p => `<tr class="${p.off === 0 ? 'cur' : ''}" ${p.off === 0 ? 'data-cur' : ''}><td class="sticky ${p.off === 0 ? 'cur' : ''}" style="min-width:64px;max-width:64px;padding:2px 8px!important"><span class="dim">${p.sub}</span> ${p.label}</td>${list.map(h => `<td class="cell ${cellCls(h, p)}" style="width:auto" ${cellAttr(h, p)}>${sym(h, p)}</td>`).join('')}<td class="dim" style="font-size:12px">${showedUp(list, p)}</td></tr>`).join('')}
-    </tbody></table></div>${endedList()}${dockC()}`;
-}
-function dockC(){
-  const c = ctx(); if (!c) return '';
-  const {h, p} = c, d = S.draft;
-  return `<div class="dock"><div style="display:flex;justify-content:space-between"><b>${esc(h.title)} · ${p.sub} ${p.label}</b><button class="link" data-act="close">✕</button></div>
-    ${d.level ? `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><span class="lv-${d.level}" style="font-size:22px">${SYM[d.level]}</span><select data-act="verSel">${h.versions.filter(v => v.level === d.level && (!v.archived || v.id === d.version)).map(v => `<option value="${v.id}" ${d.version === v.id ? 'selected' : ''}>${esc(v.text)}</option>`).join('')}</select><button class="ghost danger" data-act="clear">Clear</button></div>${valueField(h, 'data-act="val"')}`
-      : '<div class="dim" style="margin-top:6px">Tap the cell to cycle △ mini → ▲ plus → ◆ elite → cleared</div>'}</div>`;
+  return list.map(h => `<div class="card"><div class="hd"><div><b>${esc(h.title)}</b> ${badge(h)}</div><button class="link" data-act="edit" data-h="${h.id}">✎ Edit</button></div>
+    <div class="scroller" data-scroll="${h.id}"><div class="strip">${ps.map(p => `<div class="scell ${cellCls(h, p)}" ${p.off === 0 ? 'data-cur' : ''} data-act="cell" data-h="${h.id}" data-k="${p.key}"><small>${p.sub} ${p.label}</small><span>${sym(h, p)}</span></div>`).join('')}</div></div>
+    ${S.sel && S.sel.hid === h.id ? inline(h) : ''}</div>`).join('') + endedList();
 }
 
-/* ---------- habit form (A: one page, B: wizard, C: accordions) ---------- */
+/* ---------- habit form: 3-step wizard ---------- */
 function openForm(h){
   const d = h ? structuredClone(h) : {id:nid('h'), title:'', why:'', what:'', ifNot:'', cadence:S.tab, tracker:null, status:'active', checkins:{},
     versions:LV.map(l => ({id:nid('v'), level:l, text:'', archived:false})), created:periodAt(S.tab, 0).key};
@@ -315,17 +240,15 @@ function secStatus(f){
   return `<div class="fsec"><h3>Status</h3><div class="dim" style="font-size:12px">Takes effect next period; this period still accepts check-ins.</div><div style="display:flex;gap:8px;margin-top:8px"><button class="ghost" data-act="stat" data-v="achieved">Mark achieved</button><button class="ghost danger" data-act="stat" data-v="abandoned">Abandon</button></div></div>`;
 }
 function formView(){
-  const f = S.form, d = f.draft, V = S.variant;
+  const f = S.form, d = f.draft;
   const secs = [['Basics', secBasics(d)], ['Cadence & tracker', secCadence(d, f.isNew)], ['Versions', secVersions(d)]];
-  let body;
-  if (V === 'A') body = secs.map(([t, h]) => `<div class="fsec"><h3>${t}</h3>${h}</div>`).join('');
-  else if (V === 'B') body = `<div class="steps">${secs.map((_, i) => `<i class="${i <= f.step ? 'on' : ''}"></i>`).join('')}</div><div class="fsec"><h3>${f.step + 1}/3 ${secs[f.step][0]}</h3>${secs[f.step][1]}</div>
-      <div style="display:flex;justify-content:space-between">${f.step > 0 ? '<button class="ghost" data-act="fback">Back</button>' : '<span></span>'}${f.step < 2 ? '<button class="primary" data-act="fnext">Next</button>' : ''}</div>`;
-  else body = secs.map(([t, h], i) => `<details class="acc" ${i === 0 ? 'open' : ''}><summary>${t}</summary>${h}</details>`).join('');
   return `<div class="overlay"><div class="formwrap"><header><button class="ghost" data-act="fclose">✕</button><b>${f.isNew ? 'New habit' : 'Edit habit'}</b><button class="primary" data-act="fsave">Save</button></header>
-    ${f.errors.length ? `<div class="errs">${f.errors.map(e => `<div>• ${esc(e.m)}</div>`).join('')}</div>` : ''}${body}${secStatus(f)}</div></div>`;
+    ${f.errors.length ? `<div class="errs">${f.errors.map(e => `<div>• ${esc(e.m)}</div>`).join('')}</div>` : ''}
+    <div class="steps">${secs.map((_, i) => `<i class="${i <= f.step ? 'on' : ''}"></i>`).join('')}</div><div class="fsec"><h3>${f.step + 1}/3 ${secs[f.step][0]}</h3>${secs[f.step][1]}</div>
+    <div style="display:flex;justify-content:space-between">${f.step > 0 ? '<button class="ghost" data-act="fback">Back</button>' : '<span></span>'}${f.step < 2 ? '<button class="primary" data-act="fnext">Next</button>' : ''}</div>
+    ${f.step === 2 ? secStatus(f) : ''}</div></div>`;
 }
-/* each error carries the wizard step (section) it belongs to: 0 basics, 1 cadence & tracker, 2 versions */
+/* each error carries the wizard step it belongs to (0 basics, 1 cadence & tracker, 2 versions); a failed save jumps to the earliest one */
 function validate(d){
   const e = [];
   if (!d.title.trim()) e.push({m:'Title is required', s:0});
@@ -338,32 +261,26 @@ function validate(d){
 function render(){
   document.querySelectorAll('.scroller').forEach(el => saved[el.dataset.scroll] = el.scrollLeft);
   const list = S.habits.filter(h => h.cadence === S.tab && h.status === 'active');
-  const view = {A:viewA, B:viewB, C:viewC}[S.variant](list);
   $('app').innerHTML = `<div class="phone"><div class="banner">PROTOTYPE · in memory · today = Sat 2026-11-21</div>
-    <div class="top"><h1>gummiband</h1><span class="dim">${S.variant === 'C' ? 'one column per habit' : 'one row per habit'}</span></div>
+    <div class="top"><h1>gummiband</h1></div>
     <div class="tabs">${['daily','weekly','monthly'].map(t => `<button class="${S.tab === t ? 'on' : ''}" data-act="tab" data-v="${t}">${t}</button>`).join('')}</div>
-    ${list.length ? view : '<p class="dim" style="padding:14px">No active habits for this cadence.</p>' + endedList()}</div>
-    <button class="fab" data-act="new">+</button>
-    <div class="vbar"><button data-act="vprev">‹</button><span>${S.variant} (${NAMES[S.variant]})</span><button data-act="vnext">›</button></div>
-    ${S.form ? formView() : ''}`;
+    ${list.length ? grid(list) : '<p class="dim" style="padding:14px">No active habits for this cadence.</p>' + endedList()}</div>
+    <button class="fab" data-act="new">+</button>${S.form ? formView() : ''}`;
   document.querySelectorAll('.scroller').forEach(el => {
     const k = el.dataset.scroll, cur = el.querySelector('[data-cur]');
     if (saved[k] != null) el.scrollLeft = saved[k];
-    else if (cur) { if (S.variant === 'C') el.scrollTop = cur.offsetTop - 200; else el.scrollLeft = cur.offsetLeft - el.clientWidth / 2 + 20; }
+    else if (cur) el.scrollLeft = cur.offsetLeft - el.clientWidth / 2 + 20;
   });
 }
 function setPath(o, path, v){ const ks = path.split('.'); ks.slice(0, -1).forEach(k => o = o[k]); o[ks.at(-1)] = v; }
-function cycleVariant(n){ const ks = Object.keys(NAMES); S.variant = ks[(ks.indexOf(S.variant) + n + ks.length) % ks.length]; S.sel = null; history.replaceState(null, '', '?variant=' + S.variant); render(); }
 
 const ACT = {
   tab: t => { S.tab = t.dataset.v; S.sel = null; },
-  vprev: () => cycleVariant(-1), vnext: () => cycleVariant(1),
-  cell: t => { if (selectCell(t.dataset.h, t.dataset.k) && S.variant === 'C') cycle(); },
+  cell: t => selectCell(t.dataset.h, t.dataset.k),
   lvl: t => setLevel(t.dataset.v),
-  ver: t => { S.draft.version = t.dataset.v; if (autoCommit()) commitDraft(); },
-  vstep: t => { const {h} = ctx(), cur = parseFloat(S.draft.value); S.draft.value = String(+((isNaN(cur) ? (h.tracker.target ? +h.tracker.target.value : 0) : cur) + +t.dataset.d).toFixed(1)); if (autoCommit() && S.draft.level) commitDraft(); },
-  save: () => { commitDraft(); S.sel = null; toast('Saved'); },
-  clear: () => { const {h} = ctx(); commit(h, S.sel.key, null); S.draft = {level:null, version:null, value:''}; if (S.variant === 'A') { S.sel = null; toast('Cleared: shows as missed again'); } },
+  ver: t => { S.draft.version = t.dataset.v; commitDraft(); },
+  vstep: t => { const {h} = ctx(), cur = parseFloat(S.draft.value); S.draft.value = String(+((isNaN(cur) ? (h.tracker.target ? +h.tracker.target.value : 0) : cur) + +t.dataset.d).toFixed(1)); if (S.draft.level) commitDraft(); },
+  clear: () => { const {h} = ctx(); commit(h, S.sel.key, null); S.draft = {level:null, version:null, value:''}; },
   close: () => { S.sel = null; },
   edit: t => openForm(find(t.dataset.h)), new: () => openForm(null),
   react: t => { find(t.dataset.h).status = 'active'; toast('Active again from next period (the gap itself is not modelled here)'); },
@@ -375,15 +292,14 @@ const ACT = {
   vadd: t => S.form.draft.versions.push({id:nid('v'), level:t.dataset.v, text:'', archived:false}),
   vdel: t => { const d = S.form.draft, v = d.versions.find(v => v.id === t.dataset.v);
     if (activeVersions(d, v.level).length < 2) return toast('Every level needs at least one version'); v.archived = true; },
-  stat: t => { const d = S.form.draft; find(d.id).status = t.dataset.v; S.form = null; toast(`${t.dataset.v}: hidden from tracking from next period, kept in history`); },
+  stat: t => { find(S.form.draft.id).status = t.dataset.v; S.form = null; toast(`${t.dataset.v}: hidden from tracking from next period, kept in history`); },
   fsave: () => { const f = S.form; f.errors = validate(f.draft);
     if (f.errors.length) { f.step = Math.min(...f.errors.map(e => e.s)); return; }
     const i = S.habits.findIndex(h => h.id === f.draft.id); if (i >= 0) S.habits[i] = f.draft; else S.habits.push(f.draft);
     S.tab = f.draft.cadence; S.form = null; toast('Habit saved'); }
 };
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-act]'); if (!t || t.tagName === 'SELECT' || t.dataset.act === 'val') return;
-  if (t.tagName === 'DETAILS') return;
+  const t = e.target.closest('[data-act]'); if (!t || t.dataset.act === 'val') return;
   const fn = ACT[t.dataset.act]; if (!fn) return;
   fn(t, e); render();
 });
@@ -391,16 +307,11 @@ document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.f && S.form) setPath(S.form.draft, t.dataset.f, t.value);
   else if (t.dataset.vt && S.form) S.form.draft.versions.find(v => v.id === t.dataset.vt).text = t.value;
-  else if (t.dataset.act === 'val') { S.draft.value = t.value; if (autoCommit() && S.draft.level) commitDraft(); }
+  else if (t.dataset.act === 'val') { S.draft.value = t.value; if (S.draft.level) commitDraft(); }
 });
 document.addEventListener('change', e => {
   const t = e.target;
-  if (t.dataset.act === 'verSel') { S.draft.version = t.value; commitDraft(); render(); }
-  else if (t.dataset.act === 'val' || t.dataset.f === 'tracker.target.dir') render();
-});
-document.addEventListener('keydown', e => {
-  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
-  if (e.key === 'ArrowLeft') cycleVariant(-1); if (e.key === 'ArrowRight') cycleVariant(1);
+  if (t.dataset.act === 'val' || t.dataset.f === 'tracker.target.dir') render();
 });
 render();
 </script>
