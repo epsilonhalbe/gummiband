@@ -1,0 +1,280 @@
+# gummiband v1: product requirements
+
+A private Android habit tracker in the fashion of *Elastic Habits*. Every habit has a mini, a plus and an elite version, so a bad day still counts as showing up.
+
+This PRD consolidates the decisions made on the wayfinder map [gummiband v1: build-ready spec](https://github.com/epsilonhalbe/gummiband/issues/1). It stands on its own, but the closed tickets listed in the [decision index](#decision-index) stay the authority for detail: **if this document and a closed ticket disagree, the ticket wins and this document is fixed.** Vocabulary is defined in [`GLOSSARY.md`](../GLOSSARY.md); the original idea is [`doc/idea.md`](idea.md).
+
+## 1. Overview
+
+**Who and what.** One user, one device. A small Android app to define habits, check in against them per day, week or month, see streaks, and look at progress charts. All data stays on the device in a local database; the only way data leaves is a JSON export.
+
+**Platform.** Android only, written in Rust with Dioxus. Built test-first. Started from the files of `epsilonhalbe/skeletor` in the private repo `epsilonhalbe/gummiband`.
+
+**Destination of this document.** A spec a TDD build can start from, with nothing left to decide except the build spikes in [section 9](#9-build-spikes-and-risks).
+
+### Goals
+- Define habits with a why, a what, an if-not, a cadence, at least one version per level, and an optional tracked value with targets.
+- Check in quickly, one tap per period, and backfill inside a rolling window.
+- Show streaks that tolerate a single miss.
+- Show progress per habit, missed periods included, and tracked values over time against their targets.
+- Export everything as JSON.
+
+### Non-goals (out of scope for this effort)
+- Reminders and notifications.
+- Import or restore from JSON (export only).
+- Sync, multi-device or cloud.
+- A home-screen widget.
+- Zoom or pan on charts, and automated UI tests.
+
+## 2. User stories
+
+**Habit definition**
+- As a user I create a habit with a title, a why, a what and an if-not.
+- I choose a cadence of daily, weekly or monthly once; it cannot change later.
+- I define at least one mini, one plus and one elite version, and can add more of each.
+- I optionally attach a tracked value with a name and unit, and give it a target such as "at least 8 h".
+- I can change a target over time, e.g. 100 kg, then 90, then 80 kg, without rewriting history.
+- I can delete a version that no longer fits; my history still shows it.
+- I can mark a habit achieved or abandon it, and reactivate it later.
+
+**Tracking**
+- I see my habits for one cadence at a time, each with the 15 periods around today.
+- I tap a period to record the level I reached, which version I did, and the value if the habit tracks one.
+- I can fix or clear a past period inside the window, but not periods before the habit existed or in the future.
+- I see my streak per habit and a warning when one more miss would reset it.
+
+**Overview**
+- I see a progress chart for each active habit, with every missed period visible.
+- I see a line chart of each tracked value against its target.
+- I can look at 30 days, 90 days or all of my history, and tap any point for its details.
+
+**Export**
+- I export all my data, including ended habits and deleted versions, as JSON through the Android share sheet.
+
+## 3. Domain model and rules
+
+### Terms
+The glossary is the source. In short: a **habit** has a **cadence**, **versions** (each in one of three **levels**: mini, plus, elite), and an optional **tracker** with **targets**. A **check-in** records the level, the version and the value for one habit in one **period**.
+
+### Periods
+- **Daily** periods are calendar days (`YYYY-MM-DD`), **weekly** periods are ISO weeks starting on Monday, keyed with the ISO week-year (`YYYY-Www`, so 2026-12-31 is `2026-W53`), **monthly** periods are calendar months (`YYYY-MM`).
+- "Today" is the device's local calendar date at the moment of the check-in. The app stores period keys, never timestamps. There is no custom day start.
+- The **rolling window** is 7 past periods, the current one and 7 future periods.
+
+### Period states
+| State | Meaning |
+|---|---|
+| **Done** | The period has a check-in. |
+| **Missed** | A past, active period without a check-in. |
+| **Pending** | The current period without a check-in. It is neither done nor missed. |
+| **Future** | Later than the current period. Visible but read-only. |
+| **Gap** | The habit was not active: before the period it was created in, or after it was achieved or abandoned until reactivated. Neither done nor missed. |
+
+### Check-ins
+- One check-in per habit per period. Logging again replaces it; clearing it turns the period back into missed (or pending, if current).
+- A check-in has a level and a version of that level. If the habit has a tracker it may also have a value. **A value can only be recorded as part of a check-in.**
+- New check-ins and backfill can pick only active versions.
+- **Backfill** (set, change or clear) works on any done, missed or pending period inside the window. Future periods and gaps are rejected.
+
+### Streaks
+- The streak is the number of done periods since the last reset, over the habit's whole active history (not only the visible window).
+- A single missed period is tolerated; **two consecutive missed periods reset the streak to zero**.
+- Gaps are skipped, so a miss before a pause and a miss after reactivation count as consecutive.
+- A pending current period does not count either way.
+- After one tolerated miss the streak is **at risk** until the next done period.
+
+### Habit lifecycle
+- A habit starts in the period it is created in. Earlier periods are gaps and cannot be backfilled.
+- The status is active, achieved or abandoned. Achieved and abandoned habits leave the tracking view and the overview but stay in history and in the export. Both can be reactivated.
+- A status change takes effect from the **next** period; the current period still accepts check-ins.
+- **There is no hard delete in v1.**
+- The cadence is locked after creation. The tracker's unit is locked once any value has been recorded. Title, why, what, if-not, the tracker's name, versions and targets stay editable within the rules below.
+
+### Versions
+- Every level needs at least one active version, always.
+- "Delete" in the UI **archives** a version. Past check-ins keep pointing at it, and history shows it greyed out. It can no longer be chosen. **Archiving the last active version of a level is blocked.**
+- A version keeps its identity when its text is edited, and history shows the current text. A real change means archiving the version and adding a new one.
+- Version text is free text; it may mention the tracked value ("sleep ≥ 8 h") but nothing is parsed from it.
+
+### Tracker and targets
+- A tracker has a name, a unit and optionally **targets**.
+- Targets form a **ladder of dated steps**, each with a direction (`atLeast` or `atMost`), a value and the first period it applies from. A value is judged against the target **in effect for its period**; before the first step no target applies and there is no hit marker.
+- A target marks whether a value hit it; **it never decides the level.**
+- A new target starts in the **current period** and never applies to earlier ones, so past hit markers never change. At most one step starts in any period: setting a new target when the latest step already starts this period replaces it.
+- A value already logged this period is judged against the new target.
+- **Only the latest step can be changed or removed.** Earlier steps are locked once a later one exists. Removing the last step leaves the tracker without a target.
+- Direction is per step (e.g. "at least 85 kg" while bulking, then "at most 80 kg" while cutting).
+- A habit created with a target gets its first step in its creation period; a tracker may also gain its first target later.
+
+## 4. Screens and behaviour
+
+The app has two screens behind a bottom navigation: **Habits** and **Overview**. The look was settled with HTML prototypes (`prototype/ux` and `prototype/charts` branches); the behaviour below is what to build, the prototype markup and styling are not production code.
+
+### 4.1 Habits screen
+- **Tabs** switch between daily, weekly and monthly. A floating **+** creates a habit.
+- One **card per active habit** of the selected cadence: title, streak badge (amber with "at risk" after one tolerated miss) and an Edit button. Habits are rows.
+- Each card has a **horizontally scrollable strip of the 15 periods**, centred on the current one, with the period's day letter and number (or week or month label) above each cell.
+- **Cell symbols:** △ mini, ▲ plus, ◆ elite, ✕ missed, ○ pending, · future, – gap.
+- **Ended habits** (achieved or abandoned) sit in a collapsible "Ended habits" list per cadence with a Reactivate action, kept out of the tracking view.
+- There is **no overall "showed up" row**; the per-habit strips make it redundant.
+
+**Check-in (tap a cell).** The check-in expands inline under the card and **saves on every tap**:
+1. Level chips: mini, plus, elite.
+2. Version chips for that level (active versions; an archived version stays visible only if it is already selected).
+3. If the habit has a tracker: a value stepper (− and + in steps of 0.5, plus a number input) showing the **target in effect for the period being edited** and a "target hit" marker. Backfilling an old week shows the old target.
+4. Clear and Done.
+
+Tapping a future period or a gap rejects with a short message. Backfill is the same flow on any past period in the window.
+
+### 4.2 Habit form (3-step wizard)
+1. **Basics:** title, why, what, if not.
+2. **Cadence and tracker:** cadence (locked on existing habits), an optional tracker with name, unit (locked once values exist) and targets.
+3. **Versions:** mini, plus and elite lists with add and Delete (which archives). Existing habits also get **Mark achieved** and **Abandon** here, with a note that they take effect next period.
+
+**Targets in step 2.** A new tracker offers a first target (direction and value). For a tracker that already has targets the step shows the target in effect (e.g. "≤ 80 kg since W40"), a **Set a new target…** button that opens direction and value fields, a **Remove** for the latest step only, and a **History (n)** row that expands the earlier steps read-only, marked locked.
+
+**Validation on save.** Title is required; every level needs at least one active version and every active version needs text; a tracker needs a name and a unit; a target needs a number. A failed save **jumps to the earliest step that has an error** and lists all errors at the top.
+
+### 4.3 Overview screen
+- A **floating header** stays pinned while scrolling: the 30 days (default) / 90 days / All chips, a single shared **date axis**, and the **tap readout**. The date axis is the only place dates appear.
+- Below it: **one card per active habit**, with a small gap between cards and no headline, then a **value chart** per tracked habit, then an **Export JSON** button.
+- **Only active habits** are drawn. Ended habits and archived versions stay in history and export.
+
+**Progress chart (per habit).** A **point plot with no connecting lines**:
+- A done period is a marker at its level: △ mini (5), ▲ plus (8), ◆ elite (13). The y-axis labels are those symbols.
+- A **missed period is a red ✕** in its own lane below mini, so missed days are always visible. The card header shows the streak and "N missed" for the visible range.
+- Weekly and monthly points sit at the **start of their period** on the shared daily axis.
+
+**Scale.** A fixed **10 px per day**: 30 days fits the screen, 90 days and All scroll horizontally. The y-axis stays pinned, every chart and the date axis scroll together, and the view opens on today.
+
+**Tracked-value chart.** A **line chart** per tracked habit, broken at missed periods (a ✕ on the baseline), with points drawn as the level symbols. The target is drawn as a **stepped line** that follows the ladder, and a ring marks values that hit the target in effect for their period.
+
+**Readout.** Tapping a point or a ✕ shows its date, level, version, value and the target in effect. There is no zoom or pan.
+
+## 5. Export
+
+A single JSON document handed to the Android share sheet as plain text. It includes **every habit, achieved and abandoned ones too, with archived versions**.
+
+- Top level: `{schemaVersion, exportedAt, appVersion, habits}`. `schemaVersion` is an integer starting at 1, bumped only for breaking changes (an added optional field does not bump it). `exportedAt` is the local date.
+- Encoding: camelCase, optional fields **omitted** rather than null; `level: null` (a missed period) is the only null. Habits are ordered by creation, `tracked` entries ascending by period.
+- `statusHistory` lists `{status, from}` where `from` is the first period the status applies to; the first entry marks the creation period.
+- `tracked` has one entry per finished active period: done periods carry `level`, `version` (the version id) and optionally `value`; missed periods are `level: null`. The current period appears only once done; gaps are left out. `level` always matches the version's level.
+- `tracker.targets` are ascending by `from`, at most one step per `from`; a tracker without a target omits `targets`.
+
+```json
+{
+  "schemaVersion": 1,
+  "exportedAt": "2026-11-21",
+  "appVersion": "0.1.0",
+  "habits": [{
+    "id": "3f2a0c1e-6d7b-4c58-9a2e-1b4f5d6c7e8f",
+    "title": "Weigh in",
+    "why": "Stay honest",
+    "what": "Track my weight",
+    "ifNot": "I drift",
+    "cadence": "weekly",
+    "tracker": {
+      "name": "weight", "unit": "kg",
+      "targets": [
+        {"from": "2026-W22", "direction": "atMost", "value": 100},
+        {"from": "2026-W31", "direction": "atMost", "value": 90},
+        {"from": "2026-W40", "direction": "atMost", "value": 80}
+      ]
+    },
+    "versions": [
+      {"id": "9c1e5a40-2b7d-4e1a-8f3c-7d6e5f4a3b21", "level": "mini", "text": "Step on the scale", "archived": false},
+      {"id": "b7a4d2f0-1c3e-4a5b-9d8e-0f1a2b3c4d5e", "level": "plus", "text": "Log it", "archived": false},
+      {"id": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f", "level": "elite", "text": "Log it and adjust the plan", "archived": true}
+    ],
+    "statusHistory": [{"status": "active", "from": "2026-W20"}],
+    "tracked": [
+      {"period": "2026-W45", "level": "plus", "version": "b7a4d2f0-1c3e-4a5b-9d8e-0f1a2b3c4d5e", "value": 83.2},
+      {"period": "2026-W46", "level": null},
+      {"period": "2026-W47", "level": "mini", "version": "9c1e5a40-2b7d-4e1a-8f3c-7d6e5f4a3b21", "value": 82.6}
+    ]
+  }]
+}
+```
+
+## 6. Architecture
+
+### Workspace
+A Cargo workspace with two crates:
+- **`gummiband-core`** (folder `core/`, imported as `gummiband_core`): pure domain with no IO and no Dioxus. Periods, streaks, check-in and habit rules, target ladders, the export JSON, and the chart-point and gap-splitting logic. Uses `chrono` for dates. (The crate is not named `core`, which would shadow Rust's own.)
+- **`gummiband-app`** (folder `app/`): the Dioxus UI, the sqlx adapter, and the Android glue (`db_path()` and the JNI-based `Exporter`).
+
+### Persistence seam
+`gummiband-core` defines an async **`Persistence`** trait and ships an in-memory fake behind a `test-support` feature. `gummiband-app` holds the **sqlx** adapter. One shared **contract test suite** runs against both: the fake in `cargo test -p gummiband-core` and sqlx against `sqlite::memory:` in `cargo test -p gummiband-app`.
+
+### The `Habits` facade
+One deep module, `Habits<P: Persistence>`, is the only thing the UI calls. `today` is always passed in. It enforces every rule in section 3 (window limit, creation start, last-version guard, locked cadence and unit, target-ladder rules). The operations decided so far are `check_in`, `clear`, `set_status`, `archive_version`, `save_habit`, `window(cadence, today)` and `export(today)`. The target-ladder rules imply operations to set a new target and to remove the latest one; whether they are separate operations or part of `save_habit` is left to the build, as long as the facade enforces the rules.
+
+### Storage
+**sqlx with bundled SQLite** (the user chose sqlx over the researched `rusqlite` + `rusqlite_migration`; see the risks). The database file lives in the app-private files directory (`getFilesDir()`), reached through a small `db_path()` function so tests use `:memory:` or a temp directory. Migrations are tested on the host.
+
+### Platform and tooling
+- **Dioxus and `dx` pinned to 0.7.10**, not the 0.8 alphas.
+- **mise** provisions Rust with the Android targets (`aarch64-linux-android`, `armv7-linux-androideabi`, `i686-linux-android`, `x86_64-linux-android`), `dx` (`cargo:dioxus-cli`), JDK 17 and the SDK command-line tools. SDK and NDK packages, the emulator image, the release keystore and the `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME` wiring are scripted or documented. Set `minSdk` explicitly in `Dioxus.toml` (the CLI's defaults disagree).
+- **CSS:** keep skeletor's Tailwind and daisyUI. Whether `dx` or the npm (aube) pipeline builds it is a build spike.
+- **Charts:** hand-rolled SVG in `rsx!`. A pure, unit-tested function splits a habit's points into runs of consecutive periods; with the point-plot progress chart it serves only the value-chart lines.
+- **Export:** the share sheet through `manganis::android::with_activity` and the `jni` crate (no Kotlin), behind an **`Exporter`** trait with a JNI implementation on Android and a fake in tests, next to a host-testable `export_json` function.
+
+## 7. Testing
+
+- **TDD through the facade**, using the in-memory fake `Persistence`.
+- **Contract tests** run the same suite against the fake and against sqlx.
+- **`proptest`** for period and streak math, especially ISO week-year edges.
+- Chart point and segment logic is pure and unit-tested.
+- **No automated UI tests in v1**; components stay thin over the facade and are checked by hand on a device or emulator.
+
+## 8. Defaults the build can rely on
+
+- A new habit defaults its cadence to the selected tab.
+- Value steppers move in steps of 0.5.
+- The overview opens on 30 days; the strips and charts open centred or scrolled on today.
+- Reactivation shows the periods between the end and the reactivation as gaps (–) in the strip. The prototype only flipped the status, so this is derived from the glossary rather than prototyped.
+
+## 9. Build spikes and risks
+
+Nothing below blocks the spec, but each must be verified early in the build, before the work that depends on it.
+
+| Item | Why it matters |
+|---|---|
+| `dx bundle` command, output path and signing config (`jks_file` etc.) | The docs show no Android bundle example; the generated Gradle file writes signing passwords in plain text. |
+| `dx` 0.7.10 with NDK r30 | The guide shows only r25. |
+| `getFilesDir()` from a `dx` app (JNI via `ndk-context`, then `robius-directories`) | There is no official API; the `dirs` crate does not support Android. |
+| **sqlx with bundled SQLite on `aarch64` and `x86_64` Android** | **Not covered by the research,** which recommended `rusqlite`. Check the async runtime inside a `dx` app, migrations, and the NDK build. If it fails, `rusqlite` + `rusqlite_migration` is the researched fallback. |
+| Intent size limit for the text export | Android intents are reported to fail around 1 MB. The prototype data gave about 63 bytes per entry (21 KB for 327 entries, 76 KB for 1,334), so the limit looks far away, but it is unverified. If it fails, upgrade to a real `.json` file through a `FileProvider`. |
+| `extern "Kotlin"` and `with_activity` in 0.7.10, and which thread may call `startActivity` | The research read `main`, not the pinned release. |
+| Tailwind and daisyUI build path | `dx` or the npm (aube) pipeline. |
+| skeletor fix-ups | Its README documents mise tasks that do not exist (`css:build`, `secrets:*`), and it has no Android targets. Its pre-push hook runs `cargo test`, which must keep working on the host. |
+| Auto Backup | The app-private database is included in Android's Auto Backup (25 MB cap) by default; WAL side files are unverified. |
+| Application id and app name | Not decided; the repo is `gummiband`. |
+
+## 10. Deviations from `doc/idea.md`
+
+- **No overall "showed up" row** on the tracking screens.
+- **Progress is a point plot, not a line chart**, with missed periods drawn as ✕. Tracked values stay line charts. Weekly and monthly habits sit on one shared daily axis.
+- **Single progress chart per habit** instead of one chart with a line per habit.
+- **Targets change over time** (a dated ladder) rather than being one value.
+- **Habit end states** (achieved, abandoned, reactivatable) and **archived versions** that stay in history and export.
+- **The export** is a versioned array with full habit definitions, UUID ids, status history and archived versions, in place of the idea doc's minimal shape; weeks use the ISO week-year (`YYYY-Www`) instead of `W[ww]`.
+- **Cadence is locked** after creation, and the unit once values exist.
+- The streak counts done periods (a tolerated miss adds nothing), where the idea doc only said it resets after two consecutive misses.
+
+## Decision index
+
+| Ticket | Decision |
+|---|---|
+| [#2 Dioxus on Android](https://github.com/epsilonhalbe/gummiband/issues/2) | Dioxus and `dx` 0.7.10; mise toolchain; Dioxus-free core crate. Research: branch `research/dioxus-android` (`d03389d`). |
+| [#3 SQLite from Rust on Android](https://github.com/epsilonhalbe/gummiband/issues/3) | sqlx with bundled SQLite (the user's choice over the researched rusqlite); private files directory behind `db_path()`. Research: `research/sqlite-android` (`4a72d2d`). |
+| [#4 Charting in Dioxus](https://github.com/epsilonhalbe/gummiband/issues/4) | Hand-rolled SVG with a pure gap-splitting function; uPlot as fallback. Research: `research/dioxus-charts` (`f15cea9`). |
+| [#5 Exporting a file](https://github.com/epsilonhalbe/gummiband/issues/5) | Share sheet with plain-text JSON via JNI, behind an `Exporter` trait. Research: `research/android-file-export` (`7ff278e`). |
+| [#6 Domain rules](https://github.com/epsilonhalbe/gummiband/issues/6) | Periods, gaps, streaks, lifecycle, versions, tracker rules. Its "single target" rule is superseded by #11. |
+| [#7 Check-in and habit-definition UX](https://github.com/epsilonhalbe/gummiband/issues/7) | Variant B: cards with a strip, inline auto-saving check-in, 3-step wizard. Its "single target" statement is superseded by #10 and #11. Prototype: branch `prototype/ux` (`fb546b3`; three variants at `24e1e92`). |
+| [#8 Export schema](https://github.com/epsilonhalbe/gummiband/issues/8) | The schema, with the amendment replacing `tracker.target` by `tracker.targets`. |
+| [#9 Architecture](https://github.com/epsilonhalbe/gummiband/issues/9) | Two crates, `Persistence` trait with fake and sqlx adapters, `Habits` facade, proptest, keep Tailwind and daisyUI. |
+| [#10 Chart look and interaction](https://github.com/epsilonhalbe/gummiband/issues/10) | Overview with a floating header, point plot with ✕ for missed, 10 px per day with scrolling, stepped target on value charts. Prototype: branch `prototype/charts` (`83a0dd3`; three variants at `dbf93a7`). |
+| [#11 Habit form: setting a target over time](https://github.com/epsilonhalbe/gummiband/issues/11) | Dated target ladder, rules for creating, editing and showing steps. |
+
+The prototype and research branches are throwaway primary sources and are never merged.
