@@ -1,0 +1,23 @@
+[tools]
+rust = { version = "stable", components = "rustfmt,clippy", mr_boxington = true }
+"mr-boxington" = "1.29.2"
+hk = "2.8"
+pkl = "0.32"
+typos = "1.51.1"
+gitleaks = "8.30.1"
+
+[tasks.test]
+description = "Run all tests"
+run = "cargo test"
+
+[tasks.check]
+description = "fmt + clippy + tests"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --all-targets -- -D warnings",
+  "cargo test",
+]
+
+[tasks."hooks:install"]
+description = "Install git hooks via hk (once per clone)"
+run = "hk install"

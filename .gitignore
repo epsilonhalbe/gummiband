@@ -1,0 +1,5 @@
+target/
+.claude/
+.env
+*_ltex.json
+node_modules/

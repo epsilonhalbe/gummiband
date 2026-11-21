@@ -1,0 +1,48 @@
+amends "package://github.com/jdx/hk/releases/download/v2.8.0/hk@2.8.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.8.0/hk@2.8.0#/Builtins.pkl"
+
+// Scan committed history only (`gitleaks git`): the builtin scans the working
+// directory, which includes gitignored target/ output and local secrets.
+local gitleaks_history = new Step {
+    check = "gitleaks git --no-banner --redact ."
+}
+
+// Staged changes only, so the commit is blocked before a secret enters history.
+local gitleaks_staged = new Step {
+    check = "gitleaks git --pre-commit --staged --no-banner --redact ."
+}
+
+local globs = List("**/*.rs", "**/Cargo.toml", "**/Cargo.lock")
+
+local cargo_test = new Step {
+    glob = globs
+    workspace_indicator = "Cargo.toml"
+    check = "cargo test --manifest-path {{workspace_indicator}}"
+}
+
+hooks {
+    ["pre-commit"] {
+        fix = true
+        stash = "git"
+        steps {
+            ["cargo_fmt"] = Builtins.cargo_fmt
+            ["gitleaks"] = gitleaks_staged
+        }
+    }
+    ["pre-push"] {
+        steps {
+            ["typos"] = Builtins.typos
+            ["gitleaks"] = gitleaks_history
+            ["cargo_fmt"] = Builtins.cargo_fmt
+            ["cargo_test"] = cargo_test
+        }
+    }
+    ["check"] {
+        steps {
+            ["typos"] = Builtins.typos
+            ["gitleaks"] = gitleaks_history
+            ["cargo_fmt"] = Builtins.cargo_fmt
+            ["cargo_test"] = cargo_test
+        }
+    }
+}
