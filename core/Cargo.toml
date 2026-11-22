@@ -13,4 +13,5 @@ chrono = { version = "0.4", default-features = false }
 test-support = []
 
 [dev-dependencies]
+proptest = "1"
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
