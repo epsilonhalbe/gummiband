@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use gummiband_core::{
-    Cadence, Habit, HabitId, Level, NewHabit, Period, Persistence, StorageError, Version, VersionId,
+    Cadence, CheckIn, Habit, HabitId, Level, NewHabit, Period, Persistence, StorageError, Version,
+    VersionId,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
@@ -159,6 +160,68 @@ impl Persistence for SqlitePersistence {
         }
         Ok(habits)
     }
+
+    async fn habit(&self, id: HabitId) -> Result<Option<Habit>, StorageError> {
+        let cadence: Option<String> = sqlx::query_scalar("SELECT cadence FROM habit WHERE id = ?")
+            .bind(id.0)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(storage)?;
+        let Some(cadence) = cadence else {
+            return Ok(None);
+        };
+        let cadence = Cadence::parse(&cadence).ok_or_else(|| corrupt("cadence", &cadence))?;
+        Ok(self.habits(cadence).await?.into_iter().find(|h| h.id == id))
+    }
+
+    async fn set_check_in(&self, c: CheckIn) -> Result<(), StorageError> {
+        sqlx::query(
+            "INSERT INTO check_in (habit_id, period, level, version_id) VALUES (?, ?, ?, ?) \
+             ON CONFLICT (habit_id, period) DO UPDATE SET \
+             level = excluded.level, version_id = excluded.version_id",
+        )
+        .bind(c.habit.0)
+        .bind(c.period.key())
+        .bind(c.level.as_str())
+        .bind(c.version.0)
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
+        Ok(())
+    }
+
+    async fn clear_check_in(&self, habit: HabitId, period: Period) -> Result<(), StorageError> {
+        sqlx::query("DELETE FROM check_in WHERE habit_id = ? AND period = ?")
+            .bind(habit.0)
+            .bind(period.key())
+            .execute(&self.pool)
+            .await
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    async fn check_ins(&self, cadence: Cadence) -> Result<Vec<CheckIn>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT c.habit_id, c.period, c.level, c.version_id FROM check_in c \
+             JOIN habit h ON h.id = c.habit_id WHERE h.cadence = ?",
+        )
+        .bind(cadence.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        let mut out = Vec::new();
+        for r in rows {
+            let key: String = r.get("period");
+            let level: String = r.get("level");
+            out.push(CheckIn {
+                habit: HabitId(r.get("habit_id")),
+                period: Period::from_key(cadence, &key).ok_or_else(|| corrupt("period", &key))?,
+                level: Level::parse(&level).ok_or_else(|| corrupt("level", &level))?,
+                version: VersionId(r.get("version_id")),
+            });
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -187,7 +250,7 @@ mod tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(n, 1);
+        assert_eq!(n, 2);
     }
 
     #[tokio::test]
