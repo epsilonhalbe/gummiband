@@ -1,9 +1,12 @@
-//! Storage spike (#13): sqlx + bundled SQLite. Not the Persistence trait.
+//! Storage: sqlx + bundled SQLite behind the core `Persistence` seam.
 
 use std::path::{Path, PathBuf};
 
-use sqlx::SqlitePool;
+use gummiband_core::{
+    Cadence, Habit, HabitId, Level, NewHabit, Period, Persistence, StorageError, Version, VersionId,
+};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::{Row, SqlitePool};
 
 pub const DB_FILE: &str = "gummiband.db";
 
@@ -57,29 +60,112 @@ async fn migrated(pool: SqlitePool) -> Result<SqlitePool, sqlx::Error> {
     Ok(pool)
 }
 
-/// Write one row and read it back; returns (id, text, sqlite_version).
-pub async fn round_trip(
-    pool: &SqlitePool,
-    text: &str,
-) -> Result<(i64, String, String), sqlx::Error> {
-    let id = sqlx::query("INSERT INTO spike_note (text) VALUES (?)")
-        .bind(text)
-        .execute(pool)
-        .await?
-        .last_insert_rowid();
-    let back: String = sqlx::query_scalar("SELECT text FROM spike_note WHERE id = ?")
-        .bind(id)
-        .fetch_one(pool)
-        .await?;
-    let ver: String = sqlx::query_scalar("SELECT sqlite_version()")
-        .fetch_one(pool)
-        .await?;
-    Ok((id, back, ver))
+/// The sqlx adapter for the core `Persistence` seam.
+#[derive(Clone)]
+pub struct SqlitePersistence {
+    pool: SqlitePool,
+}
+
+impl SqlitePersistence {
+    pub fn new(pool: SqlitePool) -> Self {
+        SqlitePersistence { pool }
+    }
+}
+
+fn storage(e: sqlx::Error) -> StorageError {
+    StorageError(e.to_string())
+}
+
+fn corrupt(what: &str, value: &str) -> StorageError {
+    StorageError(format!("unreadable {what} in database: {value:?}"))
+}
+
+impl Persistence for SqlitePersistence {
+    async fn insert_habit(&self, new: NewHabit) -> Result<Habit, StorageError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let habit_id =
+            sqlx::query("INSERT INTO habit (title, cadence, created_period) VALUES (?, ?, ?)")
+                .bind(&new.title)
+                .bind(new.cadence.as_str())
+                .bind(new.created.key())
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?
+                .last_insert_rowid();
+        let mut versions = Vec::new();
+        for (level, text) in new.versions {
+            let id = sqlx::query("INSERT INTO version (habit_id, level, text) VALUES (?, ?, ?)")
+                .bind(habit_id)
+                .bind(level.as_str())
+                .bind(&text)
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?
+                .last_insert_rowid();
+            versions.push(Version {
+                id: VersionId(id),
+                level,
+                text,
+                archived: false,
+            });
+        }
+        tx.commit().await.map_err(storage)?;
+        Ok(Habit {
+            id: HabitId(habit_id),
+            title: new.title,
+            cadence: new.cadence,
+            created: new.created,
+            versions,
+        })
+    }
+
+    async fn habits(&self, cadence: Cadence) -> Result<Vec<Habit>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT id, title, created_period FROM habit WHERE cadence = ? ORDER BY id",
+        )
+        .bind(cadence.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        let mut habits = Vec::new();
+        for row in rows {
+            let id: i64 = row.get("id");
+            let key: String = row.get("created_period");
+            let created = Period::from_key(cadence, &key).ok_or_else(|| corrupt("period", &key))?;
+            let version_rows = sqlx::query(
+                "SELECT id, level, text, archived FROM version WHERE habit_id = ? ORDER BY id",
+            )
+            .bind(id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(storage)?;
+            let mut versions = Vec::new();
+            for v in version_rows {
+                let level: String = v.get("level");
+                versions.push(Version {
+                    id: VersionId(v.get("id")),
+                    level: Level::parse(&level).ok_or_else(|| corrupt("level", &level))?,
+                    text: v.get("text"),
+                    archived: v.get::<i64, _>("archived") != 0,
+                });
+            }
+            habits.push(Habit {
+                id: HabitId(id),
+                title: row.get("title"),
+                cadence,
+                created,
+                versions,
+            });
+        }
+        Ok(habits)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gummiband_core::Habits;
+    use gummiband_core::test_support::contract;
 
     #[test]
     fn path_is_inside_data_dir() {
@@ -95,10 +181,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn migration_applies_and_row_round_trips() {
+    async fn migration_applies_once() {
         let pool = open_memory().await.unwrap();
-        let (_, back, _) = round_trip(&pool, "hello").await.unwrap();
-        assert_eq!(back, "hello");
         let n: i64 = sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations")
             .fetch_one(&pool)
             .await
@@ -107,12 +191,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn migrations_are_idempotent_on_a_file() {
+    async fn sqlx_adapter_satisfies_the_contract() {
+        contract::run_all(|| async { SqlitePersistence::new(open_memory().await.unwrap()) }).await;
+    }
+
+    #[tokio::test]
+    async fn habits_survive_reopening_a_file() {
         let dir = std::env::temp_dir().join(format!("gb-test-{}", std::process::id()));
         let path = db_path_in(&dir);
-        open(&path).await.unwrap().close().await;
-        let pool = open(&path).await.unwrap();
-        round_trip(&pool, "x").await.unwrap();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        let first = Habits::new(SqlitePersistence::new(open(&path).await.unwrap()));
+        first
+            .save_habit(contract::draft("Read"), today)
+            .await
+            .unwrap();
+        let again = Habits::new(SqlitePersistence::new(open(&path).await.unwrap()));
+        let w = again.window(Cadence::Daily, today).await.unwrap();
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].habit.title, "Read");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
