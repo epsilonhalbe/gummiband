@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use gummiband_core::{
-    Cadence, CheckIn, Habit, HabitId, HabitUpdate, Level, NewHabit, Period, Persistence, Status,
-    StatusChange, StorageError, Tracker, Version, VersionId,
+    Cadence, CheckIn, Direction, Habit, HabitId, HabitUpdate, Level, NewHabit, Period, Persistence,
+    Status, StatusChange, StorageError, Target, Tracker, Version, VersionId,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
@@ -81,6 +81,32 @@ fn corrupt(what: &str, value: &str) -> StorageError {
     StorageError(format!("unreadable {what} in database: {value:?}"))
 }
 
+/// Replace the whole ladder of a habit.
+async fn write_targets(
+    conn: &mut sqlx::SqliteConnection,
+    habit: i64,
+    targets: &[Target],
+) -> Result<(), StorageError> {
+    sqlx::query("DELETE FROM target WHERE habit_id = ?")
+        .bind(habit)
+        .execute(&mut *conn)
+        .await
+        .map_err(storage)?;
+    for t in targets {
+        sqlx::query(
+            "INSERT INTO target (habit_id, direction, value, from_period) VALUES (?, ?, ?, ?)",
+        )
+        .bind(habit)
+        .bind(t.direction.as_str())
+        .bind(t.value)
+        .bind(t.from.key())
+        .execute(&mut *conn)
+        .await
+        .map_err(storage)?;
+    }
+    Ok(())
+}
+
 impl Persistence for SqlitePersistence {
     async fn insert_habit(&self, new: NewHabit) -> Result<Habit, StorageError> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
@@ -117,6 +143,7 @@ impl Persistence for SqlitePersistence {
                 archived: false,
             });
         }
+        write_targets(&mut tx, habit_id, &new.targets).await?;
         sqlx::query(
             "INSERT INTO status_change (habit_id, status, from_period) VALUES (?, 'active', ?)",
         )
@@ -135,6 +162,7 @@ impl Persistence for SqlitePersistence {
             cadence: new.cadence,
             created: new.created,
             tracker: new.tracker,
+            targets: new.targets,
             versions,
             history: vec![StatusChange {
                 status: Status::Active,
@@ -191,6 +219,25 @@ impl Persistence for SqlitePersistence {
                         .ok_or_else(|| corrupt("period", &from))?,
                 });
             }
+            let target_rows = sqlx::query(
+                "SELECT direction, value, from_period FROM target WHERE habit_id = ? ORDER BY id",
+            )
+            .bind(id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(storage)?;
+            let mut targets = Vec::new();
+            for r in target_rows {
+                let direction: String = r.get("direction");
+                let from: String = r.get("from_period");
+                targets.push(Target {
+                    direction: Direction::parse(&direction)
+                        .ok_or_else(|| corrupt("direction", &direction))?,
+                    value: r.get("value"),
+                    from: Period::from_key(cadence, &from)
+                        .ok_or_else(|| corrupt("period", &from))?,
+                });
+            }
             habits.push(Habit {
                 id: HabitId(id),
                 title: row.get("title"),
@@ -203,6 +250,7 @@ impl Persistence for SqlitePersistence {
                     (Some(name), Some(unit)) => Some(Tracker { name, unit }),
                     _ => None,
                 },
+                targets,
                 versions,
                 history,
             });
@@ -291,6 +339,7 @@ impl Persistence for SqlitePersistence {
         .execute(&mut *tx)
         .await
         .map_err(storage)?;
+        write_targets(&mut tx, update.id.0, &update.targets).await?;
         for (id, text) in &update.edited {
             sqlx::query("UPDATE version SET text = ? WHERE id = ? AND habit_id = ?")
                 .bind(text)

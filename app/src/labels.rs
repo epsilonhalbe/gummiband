@@ -1,7 +1,7 @@
 //! Text above a strip cell, per cadence.
 
 use chrono::{Datelike, Weekday};
-use gummiband_core::{Cadence, Period};
+use gummiband_core::{Cadence, Period, Target};
 
 /// Two short lines above a cell: daily "M" over "22", weekly "W47" over
 /// "16 Nov" (the Monday), monthly "Nov" over "2026".
@@ -32,6 +32,21 @@ pub fn panel_title(period: Period) -> String {
             date.format("%a %-d %b")
         ),
         Cadence::Monthly => date.format("%B %Y").to_string(),
+    }
+}
+
+/// "\u{2264} 80 kg": the comparison, the value and the unit.
+pub fn target_text(target: &Target, unit: &str) -> String {
+    format!("{} {} {unit}", target.direction.symbol(), target.value)
+}
+
+/// "since W40", "since 22 Nov", "since Nov 2026": where a target step starts.
+pub fn target_since(target: &Target) -> String {
+    let date = target.from.start();
+    match target.from.cadence() {
+        Cadence::Daily => format!("since {}", date.format("%-d %b")),
+        Cadence::Weekly => format!("since W{:02}", date.iso_week().week()),
+        Cadence::Monthly => format!("since {}", date.format("%b %Y")),
     }
 }
 
@@ -88,6 +103,31 @@ mod tests {
         assert_eq!(t(Cadence::Daily, 2026, 11, 22), "Sun 22 Nov");
         assert_eq!(t(Cadence::Weekly, 2026, 11, 22), "Week 47, from Mon 16 Nov");
         assert_eq!(t(Cadence::Monthly, 2026, 11, 22), "November 2026");
+    }
+
+    #[test]
+    fn a_target_reads_like_its_direction_value_unit_and_start() {
+        use gummiband_core::{Direction, Target};
+        let from = |c, m, d| Period::containing(c, NaiveDate::from_ymd_opt(2026, m, d).unwrap());
+        let at_most = |c, m, d| Target {
+            direction: Direction::AtMost,
+            value: 80.0,
+            from: from(c, m, d),
+        };
+        let w = at_most(Cadence::Weekly, 10, 5);
+        assert_eq!(target_text(&w, "kg"), "\u{2264} 80 kg");
+        assert_eq!(target_since(&w), "since W41");
+        let d = Target {
+            direction: Direction::AtLeast,
+            value: 7.5,
+            ..at_most(Cadence::Daily, 11, 22)
+        };
+        assert_eq!(target_text(&d, "h"), "\u{2265} 7.5 h");
+        assert_eq!(target_since(&d), "since 22 Nov");
+        assert_eq!(
+            target_since(&at_most(Cadence::Monthly, 11, 22)),
+            "since Nov 2026"
+        );
     }
 
     #[test]
