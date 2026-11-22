@@ -4,6 +4,7 @@
 use dioxus::prelude::*;
 
 use crate::export::{PlatformExporter, share_export};
+use crate::progress::ProgressChart;
 use crate::{Store, today};
 
 /// How many lines of the shared JSON to echo under the button.
@@ -14,7 +15,7 @@ pub fn OverviewScreen(store: Store) -> Element {
     let mut outcome = use_signal(|| None::<Result<Shared, String>>);
     rsx! {
         section { id: "overview",
-            // Charts go here.
+            ProgressChart { store: store.clone() }
             button {
                 id: "export-json",
                 class: "btn btn-primary w-full",
