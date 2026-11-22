@@ -272,6 +272,8 @@ fn HabitCard(
                 }
                 if let Some(cell) = selected().and_then(|p| window.cells.iter().find(|c| c.period == p)) {
                     check_in::CheckInPanel {
+                        // A fresh panel (and working value) per period.
+                        key: "{cell.period.key()}",
                         store: store.clone(),
                         habit: window.habit.clone(),
                         cell: cell.clone(),
