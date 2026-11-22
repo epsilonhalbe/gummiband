@@ -71,6 +71,39 @@ impl Lane {
 pub struct Dot {
     pub x: i64,
     pub lane: Lane,
+    /// Index of the dot's point in the slice given to [`dots`].
+    pub point: usize,
+}
+
+/// Height of one lane in px; the plot has four.
+pub const LANE_H: i64 = 18;
+/// Height of the plot in px.
+pub const PLOT_H: i64 = LANE_H * 4 + 8;
+/// Tap radius in px: a 24 px wide target around each point centre.
+pub const HIT_RADIUS: i64 = 12;
+
+/// Vertical centre of `lane` in the plot, in px from its top.
+pub fn lane_y(lane: Lane) -> i64 {
+    4 + (3 - lane.index() as i64) * LANE_H + LANE_H / 2
+}
+
+impl Dot {
+    /// Centre in px from the plot's top left.
+    pub fn center(&self) -> (i64, i64) {
+        (self.x * PX_PER_DAY + PX_PER_DAY / 2, lane_y(self.lane))
+    }
+}
+
+/// Index of the centre nearest to `tap` within `radius` px, if any. Nearest
+/// wins, so targets wider than the spacing between points never clash.
+pub fn nearest(centres: &[(i64, i64)], tap: (i64, i64), radius: i64) -> Option<usize> {
+    centres
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (i, (c.0 - tap.0).pow(2) + (c.1 - tap.1).pow(2)))
+        .filter(|(_, d2)| *d2 <= radius * radius)
+        .min_by_key(|(_, d2)| *d2)
+        .map(|(i, _)| i)
 }
 
 /// The points of one habit that fall in the range, with weekly and monthly
@@ -78,10 +111,11 @@ pub struct Dot {
 pub fn dots(points: &[HistoryPoint], start: NaiveDate) -> Vec<Dot> {
     points
         .iter()
-        .filter_map(|p| {
+        .enumerate()
+        .filter_map(|(point, p)| {
             let x = (p.period.start() - start).num_days();
             let lane = Lane::of(p.state)?;
-            (x >= 0).then_some(Dot { x, lane })
+            (x >= 0).then_some(Dot { x, lane, point })
         })
         .collect()
 }
@@ -218,6 +252,34 @@ mod tests {
         let all = Range::All.start(today, Some(d(9, 1)));
         assert_eq!(missed(&dots(&daily, all)), 3);
         assert_eq!(missed(&dots(&monthly, all)), 3);
+    }
+
+    #[test]
+    fn a_dot_remembers_its_point_and_sits_at_its_column_and_lane() {
+        let start = d(10, 23);
+        let points = [
+            pt(Cadence::Daily, d(10, 20), PeriodState::Missed),
+            pt(Cadence::Daily, d(10, 23), PeriodState::Done(Level::Mini)),
+            pt(Cadence::Daily, d(10, 25), PeriodState::Missed),
+        ];
+        let shown = dots(&points, start);
+        assert_eq!(shown.iter().map(|d| d.point).collect::<Vec<_>>(), [1, 2]);
+        // Column 0 is centred at 5 px; mini is the second lane from the bottom.
+        assert_eq!(shown[0].center(), (5, 49));
+        assert_eq!(shown[1].center(), (25, 67));
+    }
+
+    #[test]
+    fn a_tap_picks_the_nearest_centre_within_the_radius() {
+        // Neighbours only 10 px apart still get 24 px wide targets: nearest wins.
+        let centres = [(5, 49), (15, 49), (25, 31)];
+        assert_eq!(nearest(&centres, (6, 50), HIT_RADIUS), Some(0));
+        assert_eq!(nearest(&centres, (11, 49), HIT_RADIUS), Some(1));
+        assert_eq!(nearest(&centres, (9, 49), HIT_RADIUS), Some(0));
+        // 11 px above a centre still counts, further away does not.
+        assert_eq!(nearest(&centres, (5, 38), HIT_RADIUS), Some(0));
+        assert_eq!(nearest(&centres, (5, 90), HIT_RADIUS), None);
+        assert_eq!(nearest(&[], (5, 5), HIT_RADIUS), None);
     }
 
     #[test]
