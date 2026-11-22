@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use chrono::NaiveDate;
 
-use crate::{CheckIn, Habit, Period};
+use crate::{CheckIn, Habit, Period, PeriodState, history};
 
 /// A JSON value, built in field order.
 enum Json {
@@ -174,37 +174,23 @@ fn habit_json(habit: &Habit, today: NaiveDate, done: &Done) -> Json {
 
 /// One entry per finished active period, plus the current one once done.
 fn tracked(habit: &Habit, today: NaiveDate, done: &Done) -> Vec<Json> {
-    let current = Period::containing(habit.cadence, today);
-    let mut entries = Vec::new();
-    let mut period = habit.created;
-    while period <= current {
-        if habit.is_active(period) {
-            let mut entry = vec![("period", Json::str(period.key()))];
-            match done.get(&(habit.id.0, period)) {
-                Some(c) => {
-                    // The version decides the level, so the two never disagree.
-                    let level = habit
-                        .versions
-                        .iter()
-                        .find(|v| v.id == c.version)
-                        .map_or(c.level, |v| v.level);
+    history::points(habit, today, |p| done.get(&(habit.id.0, p)).copied())
+        .into_iter()
+        .map(|point| {
+            let mut entry = vec![("period", Json::str(point.period.key()))];
+            match (point.state, point.version) {
+                (PeriodState::Done(level), Some(version)) => {
                     entry.push(("level", Json::str(level.as_str())));
-                    entry.push(("version", Json::str(c.version.0.to_string())));
-                    if let Some(v) = c.value {
+                    entry.push(("version", Json::str(version.0.to_string())));
+                    if let Some(v) = point.value {
                         entry.push(("value", Json::Num(v)));
                     }
-                    entries.push(Json::Obj(entry));
                 }
-                None if period < current => {
-                    entry.push(("level", Json::Null));
-                    entries.push(Json::Obj(entry));
-                }
-                None => {}
+                _ => entry.push(("level", Json::Null)),
             }
-        }
-        period = period.offset(1);
-    }
-    entries
+            Json::Obj(entry)
+        })
+        .collect()
 }
 
 #[cfg(test)]
