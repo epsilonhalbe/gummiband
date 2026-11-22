@@ -10,15 +10,15 @@ pkl = "0.32"
 typos = "1.51.1"
 gitleaks = "8.30.1"
 
-# Android SDK/NDK come from Homebrew casks (see README); mise only points at them.
+# The SDK lives where the `android` CLI (brew cask `android-cli`) puts it
+# (`android info sdk`); the NDK comes from the brew cask `android-ndk`.
 [env]
-ANDROID_HOME = "/opt/homebrew/share/android-commandlinetools"
-ANDROID_SDK_ROOT = "/opt/homebrew/share/android-commandlinetools"
+ANDROID_HOME = "{{env.HOME}}/Library/Android/sdk"
+ANDROID_SDK_ROOT = "{{env.HOME}}/Library/Android/sdk"
 NDK_HOME = "/opt/homebrew/share/android-ndk"
 _.path = [
-  "/opt/homebrew/share/android-commandlinetools/emulator",
-  "/opt/homebrew/share/android-commandlinetools/platform-tools",
-  "/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest/bin",
+  "{{env.HOME}}/Library/Android/sdk/emulator",
+  "{{env.HOME}}/Library/Android/sdk/platform-tools",
 ]
 
 [tasks.test]
@@ -46,16 +46,15 @@ description = "Recompile app/assets/app.css on change"
 run = ["aube install", "aube run watch"]
 
 [tasks."android:setup"]
-description = "Install SDK packages and create the AVD (after the brew casks are installed)"
+description = "Install the SDK packages and create the AVD (needs `brew install --cask android-cli`)"
 run = [
-  "yes | sdkmanager --licenses > /dev/null || true",
-  "sdkmanager 'platforms;android-34' 'build-tools;34.0.0' platform-tools emulator 'system-images;android-34;google_apis;arm64-v8a'",
-  "avdmanager list avd | grep -q 'Name: gummiband' || echo no | avdmanager create avd -n gummiband -k 'system-images;android-34;google_apis;arm64-v8a'",
+  "android sdk install platforms/android-34 build-tools/34.0.0 platform-tools emulator system-images/android-34/google_apis/arm64-v8a",
+  "scripts/create-avd.sh",
 ]
 
 [tasks."android:emulator"]
 description = "Boot the gummiband AVD"
-run = "emulator -avd gummiband -netdelay none -netspeed full"
+run = "android emulator start gummiband"
 
 [tasks."android:serve"]
 description = "Build and run the app on the running emulator/device"

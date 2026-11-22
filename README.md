@@ -29,26 +29,37 @@ through shims.
 
 ## Android setup (manual parts)
 
-The SDK and NDK come from Homebrew (macOS, Apple silicon):
+The SDK is managed with the [Android CLI](https://developer.android.com/tools/agents/android-cli)
+(`android sdk`, `android emulator`), the replacement for the deprecated `sdkmanager`. The NDK
+comes from its own Homebrew cask (macOS, Apple silicon):
 
 ```sh
-brew install --cask android-commandlinetools android-platform-tools android-ndk   # NDK r30
-mise run android:setup   # accepts licenses, installs platform 34, build-tools 34.0.0, emulator,
-                         # the arm64 google_apis system image, and creates the AVD "gummiband"
+brew install --cask android-cli android-ndk   # android-ndk is r30
+mise run android:setup   # android sdk install: platform 34, build-tools 34.0.0, platform-tools,
+                         # emulator, arm64 google_apis image; then creates the AVD "gummiband"
 ```
 
-The paths in `.config/mise.toml` assume the Homebrew prefix `/opt/homebrew/share/`; change them
-if your SDK lives elsewhere. Gradle refuses to build until the SDK licenses are accepted and
-`platforms;android-34` and `build-tools;34.0.0` are installed.
+(Without brew: download the CLI from https://developer.android.com/tools/agents.)
+
+`android info sdk` prints the SDK path (default `~/Library/Android/sdk`), which
+`.config/mise.toml` uses for `ANDROID_HOME`/`ANDROID_SDK_ROOT`; `NDK_HOME` points at the brew NDK
+(`/opt/homebrew/share/android-ndk`). Change them if yours live elsewhere.
+
+`android emulator create` only takes a device profile and chooses its own system image (it wanted to
+download an API 36 Play Store image), so `scripts/create-avd.sh` writes the AVD config for the
+installed API 34 image instead. Fallback for the SDK part: `sdkmanager` from the brew
+`android-commandlinetools` cask.
 
 Then:
 
 ```sh
 mise run android:emulator   # boot the AVD (leave it running)
-mise run android:serve      # dx serve --android
+mise run android:serve      # dx serve --android; installs and starts the app
 ```
 
 `mise run android:doctor` runs `dx doctor` and shows the SDK, NDK and JAVA_HOME dx detected.
+If you start the app by hand while `dx serve` is running, it can panic with
+`ndk-context ... previous.is_none()` (two activity starts in one process); stop it first.
 
 Gotcha: an old `dx` (for example 0.6.x from `cargo install`) in `~/.cargo/bin` can shadow the mise
 one. The `android:*` tasks call the mise-installed binary explicitly to avoid that.
@@ -59,8 +70,8 @@ one. The `android:*` tasks call the mise-installed binary explicitly to avoid th
 - `mise run check`: fmt + clippy (`-D warnings`) + tests
 - `mise run hooks:install`: install the hk git hooks
 - `mise run css:build` / `css:watch`: compile `input.css` into `app/assets/app.css` (Tailwind scans `app/src/`; list the daisyUI components you use in `input.css`)
-- `mise run android:setup`: install SDK packages and create the AVD
-- `mise run android:emulator`: boot the `gummiband` AVD
+- `mise run android:setup`: `android sdk install` the packages and create the AVD
+- `mise run android:emulator`: `android emulator start gummiband`
 - `mise run android:serve` / `android:build`: `dx serve --android` / `dx build --android`
 - `mise run android:doctor`: `dx doctor`
 
@@ -90,5 +101,5 @@ for CI is not configured.
 
 ## Secrets
 
-Nothing in the repo is secret yet. A plain `.env` is loaded by mise and gitignored. The release
-keystore and its passwords (see PRD section 9) must stay out of git.
+Nothing in the repo is secret; gitleaks guards the hooks. A plain `.env` is loaded by mise and
+gitignored. The release keystore and its passwords (PRD section 9) must stay out of git.
