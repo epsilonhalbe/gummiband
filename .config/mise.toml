@@ -1,23 +1,78 @@
 [tools]
-rust = { version = "stable", components = "rustfmt,clippy", mr_boxington = true }
+rust = { version = "stable", components = "rustfmt,clippy", targets = "aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android", mr_boxington = true }
 "mr-boxington" = "1.29.2"
+"cargo:dioxus-cli" = "0.7.10"
+java = "temurin-17"
+node = "24"
+aube = "2.10"
 hk = "2.8"
 pkl = "0.32"
 typos = "1.51.1"
 gitleaks = "8.30.1"
 
+# The SDK lives where the `android` CLI (brew cask `android-cli`) puts it
+# (`android info sdk`); the NDK comes from the brew cask `android-ndk`.
+[env]
+ANDROID_HOME = "{{env.HOME}}/Library/Android/sdk"
+ANDROID_SDK_ROOT = "{{env.HOME}}/Library/Android/sdk"
+NDK_HOME = "/opt/homebrew/share/android-ndk"
+_.path = [
+  "{{env.HOME}}/Library/Android/sdk/emulator",
+  "{{env.HOME}}/Library/Android/sdk/platform-tools",
+]
+
+# Install the git hooks whenever the tools are installed. Hooks live in the
+# shared .git/hooks, so this covers every worktree of the clone.
+[hooks]
+postinstall = "hk install"
+
 [tasks.test]
 description = "Run all tests"
-run = "cargo test"
+run = "cargo test --workspace"
 
 [tasks.check]
 description = "fmt + clippy + tests"
 run = [
   "cargo fmt --check",
-  "cargo clippy --all-targets -- -D warnings",
-  "cargo test",
+  "cargo clippy --workspace --all-targets -- -D warnings",
+  "cargo test --workspace",
 ]
 
 [tasks."hooks:install"]
 description = "Install git hooks via hk (once per clone)"
 run = "hk install"
+
+[tasks."css:build"]
+description = "Compile input.css (Tailwind + daisyUI) into app/assets/app.css"
+run = ["aube install", "aube run build"]
+
+[tasks."css:watch"]
+description = "Recompile app/assets/app.css on change"
+run = ["aube install", "aube run watch"]
+
+[tasks."android:setup"]
+description = "Install the SDK packages and create the AVD (needs `brew install --cask android-cli`)"
+run = [
+  "android sdk install platforms/android-34 build-tools/34.0.0 platform-tools emulator system-images/android-34/google_apis/arm64-v8a",
+  "scripts/create-avd.sh",
+]
+
+[tasks."android:emulator"]
+description = "Boot the gummiband AVD"
+run = "android emulator start gummiband"
+
+[tasks."android:serve"]
+description = "Build and run the app on the running emulator/device"
+depends = ["css:build"]
+dir = "app"
+run = "\"$(mise where cargo:dioxus-cli)/bin/dx\" serve --android"
+
+[tasks."android:build"]
+description = "Build the app for Android without running it"
+depends = ["css:build"]
+dir = "app"
+run = "\"$(mise where cargo:dioxus-cli)/bin/dx\" build --android"
+
+[tasks."android:doctor"]
+description = "Check the Android toolchain"
+run = "\"$(mise where cargo:dioxus-cli)/bin/dx\" doctor"

@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@source "./src";
+@source "./app/src";
 /* Only the daisyUI components the UI uses; add names here when you use more. */
 @plugin "daisyui" {
   themes: light --default;

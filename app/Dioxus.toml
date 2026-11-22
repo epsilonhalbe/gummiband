@@ -1,0 +1,6 @@
+[application]
+# Explicit: dx's defaults disagree (28 in code, 24 in the template docs).
+android_min_sdk_version = 28
+
+[web.app]
+title = "gummiband"
