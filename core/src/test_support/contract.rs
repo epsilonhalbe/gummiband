@@ -124,6 +124,8 @@ where
     editing_lists_a_bad_target_together_with_the_other_errors(Habits::new(fresh().await)).await;
     direction_is_per_step(Habits::new(fresh().await)).await;
     a_backfilled_week_is_judged_against_its_own_target(Habits::new(fresh().await)).await;
+    habits_and_versions_get_distinct_stable_uuids(Habits::new(fresh().await)).await;
+    crate::test_support::export_contract::run_all(&fresh).await;
 }
 
 fn tracked(title: &str) -> HabitDraft {
@@ -643,6 +645,44 @@ async fn a_backfilled_week_is_judged_against_its_own_target<P: Persistence>(h: H
     assert_eq!(cell(2).hit, Some(true));
     assert_eq!(cell(16).target.map(|t| t.value), Some(70.0));
     assert_eq!(cell(16).hit, Some(false));
+}
+
+async fn habits_and_versions_get_distinct_stable_uuids<P: Persistence>(h: Habits<P>) {
+    use crate::test_support::export_contract::is_uuid_v4;
+    let a = h.save_habit(draft("A"), day(22)).await.unwrap();
+    let b = h.save_habit(draft("B"), day(22)).await.unwrap();
+    let all = |hs: &[&Habit]| -> Vec<String> {
+        hs.iter()
+            .flat_map(|x| {
+                std::iter::once(x.uuid.clone()).chain(x.versions.iter().map(|v| v.uuid.clone()))
+            })
+            .collect()
+    };
+    let before = all(&[&a, &b]);
+    assert!(before.iter().all(|u| is_uuid_v4(u)), "{before:?}");
+    let mut sorted = before.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(sorted.len(), before.len(), "all ids are distinct");
+    // Editing text and adding a version keeps the old ids and mints a new one.
+    let mut edit = HabitEdit::from_habit(&a);
+    edit.title = "Renamed".into();
+    edit.versions[0].text = "changed".into();
+    edit.versions.push(VersionEdit {
+        id: None,
+        level: Level::Mini,
+        text: "extra".into(),
+    });
+    let updated = h.update_habit(edit, day(22)).await.unwrap();
+    assert_eq!(updated.uuid, a.uuid);
+    for (old, new) in a.versions.iter().zip(&updated.versions) {
+        assert_eq!(old.uuid, new.uuid);
+    }
+    let extra = &updated.versions.last().unwrap().uuid;
+    assert!(is_uuid_v4(extra) && !before.contains(extra));
+    // Reading it back gives the same ids.
+    let w = h.window(Cadence::Daily, day(22)).await.unwrap();
+    assert_eq!(w[0].habit, updated);
 }
 
 /// A habit with a second mini version; returns (habit, first mini, second mini).

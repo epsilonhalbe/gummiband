@@ -9,6 +9,7 @@ dioxus = "=0.7.10"
 gummiband-core = { path = "../core" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+uuid = { version = "1.29.3", features = ["v4"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 robius-directories = "6.0.1"

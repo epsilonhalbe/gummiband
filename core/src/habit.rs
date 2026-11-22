@@ -44,6 +44,8 @@ impl Level {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
     pub id: VersionId,
+    /// The stable identity used in the export; minted by the adapter.
+    pub uuid: String,
     pub level: Level,
     pub text: String,
     pub archived: bool,
@@ -189,6 +191,8 @@ pub struct StatusChange {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Habit {
     pub id: HabitId,
+    /// The stable identity used in the export; minted by the adapter.
+    pub uuid: String,
     pub title: String,
     pub why: String,
     pub what: String,

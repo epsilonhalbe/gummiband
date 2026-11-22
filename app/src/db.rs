@@ -73,6 +73,12 @@ impl SqlitePersistence {
     }
 }
 
+/// A fresh random (version 4) uuid. Ids are minted here, at the persistence
+/// boundary, so the core stays free of IO and randomness.
+fn new_uuid() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
 fn storage(e: sqlx::Error) -> StorageError {
     StorageError(e.to_string())
 }
@@ -110,10 +116,12 @@ async fn write_targets(
 impl Persistence for SqlitePersistence {
     async fn insert_habit(&self, new: NewHabit) -> Result<Habit, StorageError> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
+        let habit_uuid = new_uuid();
         let habit_id = sqlx::query(
-            "INSERT INTO habit (title, why, what, if_not, cadence, created_period, \
-                 tracker_name, tracker_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO habit (uuid, title, why, what, if_not, cadence, created_period, \
+                 tracker_name, tracker_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
+        .bind(&habit_uuid)
         .bind(&new.title)
         .bind(&new.why)
         .bind(&new.what)
@@ -128,16 +136,21 @@ impl Persistence for SqlitePersistence {
         .last_insert_rowid();
         let mut versions = Vec::new();
         for (level, text) in new.versions {
-            let id = sqlx::query("INSERT INTO version (habit_id, level, text) VALUES (?, ?, ?)")
-                .bind(habit_id)
-                .bind(level.as_str())
-                .bind(&text)
-                .execute(&mut *tx)
-                .await
-                .map_err(storage)?
-                .last_insert_rowid();
+            let uuid = new_uuid();
+            let id = sqlx::query(
+                "INSERT INTO version (uuid, habit_id, level, text) VALUES (?, ?, ?, ?)",
+            )
+            .bind(&uuid)
+            .bind(habit_id)
+            .bind(level.as_str())
+            .bind(&text)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?
+            .last_insert_rowid();
             versions.push(Version {
                 id: VersionId(id),
+                uuid,
                 level,
                 text,
                 archived: false,
@@ -155,6 +168,7 @@ impl Persistence for SqlitePersistence {
         tx.commit().await.map_err(storage)?;
         Ok(Habit {
             id: HabitId(habit_id),
+            uuid: habit_uuid,
             title: new.title,
             why: new.why,
             what: new.what,
@@ -173,7 +187,7 @@ impl Persistence for SqlitePersistence {
 
     async fn habits(&self, cadence: Cadence) -> Result<Vec<Habit>, StorageError> {
         let rows = sqlx::query(
-            "SELECT id, title, why, what, if_not, created_period, tracker_name, tracker_unit \
+            "SELECT id, uuid, title, why, what, if_not, created_period, tracker_name, tracker_unit \
              FROM habit WHERE cadence = ? ORDER BY id",
         )
         .bind(cadence.as_str())
@@ -186,7 +200,7 @@ impl Persistence for SqlitePersistence {
             let key: String = row.get("created_period");
             let created = Period::from_key(cadence, &key).ok_or_else(|| corrupt("period", &key))?;
             let version_rows = sqlx::query(
-                "SELECT id, level, text, archived FROM version WHERE habit_id = ? ORDER BY id",
+                "SELECT id, uuid, level, text, archived FROM version WHERE habit_id = ? ORDER BY id",
             )
             .bind(id)
             .fetch_all(&self.pool)
@@ -197,6 +211,7 @@ impl Persistence for SqlitePersistence {
                 let level: String = v.get("level");
                 versions.push(Version {
                     id: VersionId(v.get("id")),
+                    uuid: v.get("uuid"),
                     level: Level::parse(&level).ok_or_else(|| corrupt("level", &level))?,
                     text: v.get("text"),
                     archived: v.get::<i64, _>("archived") != 0,
@@ -240,6 +255,7 @@ impl Persistence for SqlitePersistence {
             }
             habits.push(Habit {
                 id: HabitId(id),
+                uuid: row.get("uuid"),
                 title: row.get("title"),
                 why: row.get("why"),
                 what: row.get("what"),
@@ -350,7 +366,8 @@ impl Persistence for SqlitePersistence {
                 .map_err(storage)?;
         }
         for (level, text) in &update.added {
-            sqlx::query("INSERT INTO version (habit_id, level, text) VALUES (?, ?, ?)")
+            sqlx::query("INSERT INTO version (uuid, habit_id, level, text) VALUES (?, ?, ?, ?)")
+                .bind(new_uuid())
                 .bind(update.id.0)
                 .bind(level.as_str())
                 .bind(text)
@@ -459,10 +476,10 @@ mod tests {
         contract::run_all(|| async { SqlitePersistence::new(open_memory().await.unwrap()) }).await;
     }
 
-    /// Rows written by the daily-only schema (migrations 0001-0004) survive
-    /// the migration that opens the cadence check to weekly and monthly.
-    #[tokio::test]
-    async fn cadence_migration_keeps_existing_rows() {
+    /// A single-connection in-memory database migrated up to `version` with
+    /// the real migrator's own apply step (so `-- no-transaction` is honoured).
+    async fn pool_at_migration(version: i64) -> SqlitePool {
+        use sqlx::migrate::Migrate;
         let opts = SqliteConnectOptions::new()
             .in_memory(true)
             .foreign_keys(true);
@@ -471,14 +488,69 @@ mod tests {
             .connect_with(opts)
             .await
             .unwrap();
-        let migrations = sqlx::migrate!("./migrations");
-        let (old, new): (Vec<_>, Vec<_>) = migrations.iter().partition(|m| m.version <= 4);
-        for m in &old {
-            sqlx::raw_sql(sqlx::AssertSqlSafe(m.sql.as_str().to_string()))
-                .execute(&pool)
-                .await
-                .unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        conn.ensure_migrations_table("_sqlx_migrations")
+            .await
+            .unwrap();
+        for m in sqlx::migrate!("./migrations")
+            .iter()
+            .filter(|m| m.version <= version)
+        {
+            conn.apply("_sqlx_migrations", m).await.unwrap();
         }
+        drop(conn);
+        pool
+    }
+
+    /// Habits and versions that predate the uuid column get random v4 uuids,
+    /// distinct from each other, and new rows without one are refused.
+    #[tokio::test]
+    async fn uuid_migration_backfills_existing_rows() {
+        let pool = pool_at_migration(7).await;
+        sqlx::raw_sql(
+            "INSERT INTO habit (id, title, cadence, created_period) \
+               VALUES (1, 'A', 'daily', '2026-11-01'), (2, 'B', 'weekly', '2026-W44'); \
+             INSERT INTO version (id, habit_id, level, text) \
+               VALUES (10, 1, 'mini', 'a'), (11, 1, 'plus', 'b'), (12, 2, 'mini', 'c');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let mut uuids: Vec<String> = Vec::new();
+        for table in ["habit", "version"] {
+            let rows: Vec<String> =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT uuid FROM {table}")))
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+            uuids.extend(rows);
+        }
+        assert_eq!(uuids.len(), 5);
+        assert!(
+            uuids
+                .iter()
+                .all(|u| gummiband_core::test_support::export_contract::is_uuid_v4(u)),
+            "{uuids:?}"
+        );
+        uuids.sort();
+        uuids.dedup();
+        assert_eq!(uuids.len(), 5, "backfilled uuids are distinct");
+        // A second row with the same uuid is refused.
+        let dup = sqlx::query(
+            "INSERT INTO habit (title, cadence, created_period, uuid) \
+             SELECT 'C', 'daily', 'k', uuid FROM habit LIMIT 1",
+        )
+        .execute(&pool)
+        .await;
+        assert!(dup.is_err());
+    }
+
+    /// Rows written by the daily-only schema (migrations 0001-0004) survive
+    /// the migration that opens the cadence check to weekly and monthly.
+    #[tokio::test]
+    async fn cadence_migration_keeps_existing_rows() {
+        let pool = pool_at_migration(4).await;
         sqlx::raw_sql(
             "INSERT INTO habit (id, title, cadence, created_period, why, what, if_not) \
                VALUES (7, 'Read', 'daily', '2026-11-01', 'w', 'x', 'y'); \
@@ -491,13 +563,9 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        assert!(!new.is_empty(), "a migration after 0004 is expected");
-        for m in &new {
-            sqlx::raw_sql(sqlx::AssertSqlSafe(m.sql.as_str().to_string()))
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
+        // The real migrator picks up where the helper stopped, including the
+        // `-- no-transaction` rebuild of 0005 on a database that holds data.
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         let row = sqlx::query(
             "SELECT title, cadence, created_period, why, what, if_not FROM habit WHERE id = 7",
         )
@@ -520,7 +588,7 @@ mod tests {
             .unwrap();
         assert!(violations.is_empty());
         for cadence in ["weekly", "monthly"] {
-            sqlx::query("INSERT INTO habit (title, cadence, created_period) VALUES ('x', ?, 'k')")
+            sqlx::query("INSERT INTO habit (title, cadence, created_period, uuid) VALUES ('x', ?1, 'k', ?1)")
                 .bind(cadence)
                 .execute(&pool)
                 .await
