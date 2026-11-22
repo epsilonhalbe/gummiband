@@ -74,6 +74,7 @@ one. The `android:*` tasks call the mise-installed binary explicitly to avoid th
 - `mise run android:emulator`: `android emulator start gummiband`
 - `mise run android:serve` / `android:build`: `dx serve --android` / `dx build --android`
 - `mise run android:doctor`: `dx doctor`
+- `mise run secrets:*`, `release:keystore`, `release:build`: see Secrets and Release below
 
 ## CSS decision: aube pipeline, not dx
 
@@ -101,5 +102,39 @@ for CI is not configured.
 
 ## Secrets
 
-Nothing in the repo is secret; gitleaks guards the hooks. A plain `.env` is loaded by mise and
-gitignored. The release keystore and its passwords (PRD section 9) must stay out of git.
+`.secrets.yaml` holds the release signing secrets, encrypted with [sops](https://github.com/getsops/sops)
+and [age](https://github.com/FiloSottile/age), and is safe to commit. The age private key lives in
+`~/.config/mise/age.txt` and never goes in the repo; back it up in a password manager. A plain `.env`
+is loaded by mise and gitignored. gitleaks guards the hooks.
+
+- `mise run secrets:age-key`: once per machine; creates the key if missing, sets the recipient in `.sops.yaml`
+- `mise run secrets:init`: creates the encrypted `.secrets.yaml` from `.secrets.example`
+- `mise run secrets:edit`: edit it in `$EDITOR` (sops decrypts and re-encrypts)
+
+Keys: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+
+## Release
+
+Application id `me.diceand.gummiband` (set in `app/Dioxus.toml`; do not change after the first
+release), launcher label `gummiband` (not final; set in `app/android/AndroidManifest.xml`).
+
+One-time setup:
+
+```sh
+mise run secrets:age-key     # your age key + recipient in .sops.yaml
+mise run release:keystore    # interactive keytool; prints KEYSTORE_BASE64, offers to save the .jks
+mise run secrets:init
+mise run secrets:edit        # paste KEYSTORE_BASE64, the passwords and the alias
+git add .sops.yaml .secrets.yaml && git commit
+```
+
+Then `mise run release:build` writes the signed, verified `dist/gummiband-release.apk` (arm64, gitignored).
+It decrypts the secrets, puts the keystore in a temp dir that is removed on exit, lets dx build the
+unsigned release APK, then runs zipalign and `apksigner` with the passwords passed as environment
+variables. dx's own signing (`[android.signing]`) is deliberately not used: dx 0.7.10 writes the
+passwords in plain text into the generated `build.gradle.kts`. Install with `adb install dist/gummiband-release.apk`.
+
+Auto Backup is switched off (`android:allowBackup="false"` in the custom manifest) because the JSON
+export is the backup. dx cannot set `<application>` attributes, hence `[application] android_manifest`;
+keep that file in step with dx's generated manifest when upgrading dx. Changing the application id or
+signing key later means a new app: uninstall first.
