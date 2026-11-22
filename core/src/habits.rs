@@ -22,6 +22,8 @@ pub enum Error {
     Validation(Vec<FormError>),
     /// A tracker change was refused; see [`TrackerError`].
     Tracker(TrackerError),
+    /// A target removal was refused; see [`TargetError`].
+    Target(TargetError),
     Storage(StorageError),
 }
 
@@ -46,6 +48,33 @@ pub enum CheckInError {
     NoTracker,
     /// The value is not a finite number.
     InvalidValue,
+}
+
+/// Why removing the latest target step was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetError {
+    /// The tracker has no target to remove.
+    NothingToRemove,
+    /// The latest step started in an earlier period; removing it would change
+    /// how past values were judged. Set a new target instead.
+    StepLocked,
+}
+
+impl std::fmt::Display for TargetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            TargetError::NothingToRemove => "There is no target to remove.",
+            TargetError::StepLocked => {
+                "This target started in an earlier period and can't be removed; set a new one instead."
+            }
+        })
+    }
+}
+
+impl From<TargetError> for Error {
+    fn from(e: TargetError) -> Self {
+        Error::Target(e)
+    }
 }
 
 /// Why a tracker change was refused.
@@ -153,6 +182,7 @@ impl std::fmt::Display for Error {
             Error::CheckIn(e) => e.fmt(f),
             Error::Archive(e) => e.fmt(f),
             Error::Tracker(e) => e.fmt(f),
+            Error::Target(e) => e.fmt(f),
             Error::Validation(errors) => {
                 let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
                 f.write_str(&messages.join(" "))
@@ -300,6 +330,13 @@ impl<P: Persistence> Habits<P> {
                 errors.push(missing_version(level));
             }
         }
+        // A new target is validated in the same pass, so every error is listed.
+        let new_target = match &edit.target {
+            TargetChange::Set(draft) => {
+                checked_target(draft.clone(), tracker.is_some(), &mut errors)
+            }
+            _ => None,
+        };
         if !errors.is_empty() {
             errors.sort_by_key(|e| e.field.step());
             return Err(Error::Validation(errors));
@@ -317,20 +354,20 @@ impl<P: Persistence> Habits<P> {
         if tracker.is_none() {
             targets.clear();
         }
+        let current = Period::containing(habit.cadence, today);
         match edit.target {
             TargetChange::Keep => {}
-            TargetChange::Remove => {
-                if targets.pop().is_none() {
-                    return Err(Error::Invalid("There is no target to remove.".into()));
+            TargetChange::Remove => match targets.last() {
+                None => return Err(TargetError::NothingToRemove.into()),
+                // Past hit markers never change: only a step that starts in
+                // the current period may go.
+                Some(t) if t.from < current => return Err(TargetError::StepLocked.into()),
+                Some(_) => {
+                    targets.pop();
                 }
-            }
-            TargetChange::Set(draft) => {
-                let mut errors = Vec::new();
-                let set = checked_target(draft, tracker.is_some(), &mut errors);
-                let Some((direction, value)) = set else {
-                    return Err(Error::Validation(errors));
-                };
-                let current = Period::containing(habit.cadence, today);
+            },
+            TargetChange::Set(_) => {
+                let (direction, value) = new_target.expect("validated above");
                 // At most one step starts in a period: the latest is replaced.
                 if targets.last().is_some_and(|t| t.from >= current) {
                     targets.pop();
