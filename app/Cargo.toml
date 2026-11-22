@@ -7,9 +7,16 @@ publish.workspace = true
 [dependencies]
 dioxus = "=0.7.10"
 gummiband-core = { path = "../core" }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+robius-directories = "6.0.1"
 
 [features]
 # No renderer by default so `cargo test` on the host stays light; dx enables
 # the platform feature (`android`) for `dx serve --android`.
 default = []
 android = ["dioxus/mobile"]
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt"] }
