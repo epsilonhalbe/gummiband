@@ -10,28 +10,21 @@
 
 use dioxus::prelude::*;
 use gummiband_core::HabitHistory;
-use gummiband_core::chart::{self, Lane, PX_PER_DAY, Range};
+use gummiband_core::chart::{self, HIT_RADIUS, Lane, PLOT_H, PX_PER_DAY, Range, lane_y};
 
 use crate::marker::{Marker, MarkerKind};
+use crate::readout::{ReadoutView, select, use_selection};
 use crate::streak::StreakView;
 use crate::{Store, today};
 
 /// Pinned y-axis width in px.
 const AXIS_W: i64 = 40;
-/// Height of one lane in px; the plot has four.
-const LANE_H: i64 = 18;
-const PLOT_H: i64 = LANE_H * 4 + 8;
 /// Okabe-Ito, colour-blind safe; one colour per habit by position.
 const COLORS: [&str; 7] = [
     "#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#6a3d9a",
 ];
 const MISSED_COLOR: &str = "#d33";
 const SCROLL_ID: &str = "progress-scroll";
-
-/// Vertical centre of `lane` in the plot.
-fn lane_y(lane: Lane) -> i64 {
-    4 + (3 - lane.index() as i64) * LANE_H + LANE_H / 2
-}
 
 fn lane_name(lane: Lane) -> &'static str {
     MarkerKind::of_lane(lane).name()
@@ -40,6 +33,7 @@ fn lane_name(lane: Lane) -> &'static str {
 #[component]
 pub fn ProgressChart(store: Store) -> Element {
     let mut range = use_signal(|| Range::Days30);
+    let mut selection = use_selection();
     let history = use_resource(move || {
         let habits = store.0.clone();
         async move { habits.history(today()).await }
@@ -82,12 +76,18 @@ pub fn ProgressChart(store: Store) -> Element {
                                         key: "{r.label()}",
                                         class: if range() == r { "btn btn-xs btn-primary" } else { "btn btn-xs" },
                                         aria_pressed: range() == r,
-                                        onclick: move |_| range.set(r),
+                                        onclick: move |_| {
+                                            range.set(r);
+                                            // The tapped point may leave the range.
+                                            selection.set(None);
+                                        },
                                         "{r.label()}"
                                     }
                                 }
-                                // The tap readout (#27) lands here.
-                                div { id: "readout-slot", class: "min-h-6 flex-1 text-xs" }
+                                // The tap readout (#27): one shared selection, see `readout`.
+                                div { id: "readout-slot", class: "min-h-6 min-w-0 flex-1 text-xs",
+                                    ReadoutView {}
+                                }
                             }
                         }
                         div { class: "flex",
@@ -145,6 +145,25 @@ fn HabitCard(
     let dots = chart::dots(&history.points, start);
     let missed = chart::missed(&dots);
     let title = history.habit.title.clone();
+    let mut selection = use_selection();
+    let selected = selection()
+        .filter(|s| s.habit == history.habit.id)
+        .map(|s| s.readout.period);
+    let centres: Vec<(i64, i64)> = dots.iter().map(|d| d.center()).collect();
+    let mut tapped = {
+        let history = history.clone();
+        let dots = dots.clone();
+        move |tap: (i64, i64)| match chart::nearest(&centres, tap, HIT_RADIUS) {
+            Some(i) => select(
+                selection,
+                &history.habit,
+                color,
+                &history.points[dots[i].point],
+            ),
+            // Tapping empty plot clears the readout.
+            None => selection.set(None),
+        }
+    };
     rsx! {
         div { class: "bg-base-100 border-y border-base-300 mt-2 pb-1",
             div {
@@ -193,6 +212,14 @@ fn HabitCard(
                             style: "top: {lane_y(lane)}px;",
                         }
                     }
+                    // Ring marking the tapped point, the size of its hit area.
+                    for dot in dots.iter().filter(|d| selected == Some(history.points[d.point].period)) {
+                        div {
+                            key: "ring{dot.x}",
+                            class: "absolute rounded-full border-2",
+                            style: "left: {dot.center().0 - HIT_RADIUS}px; top: {dot.center().1 - HIT_RADIUS}px; width: {HIT_RADIUS * 2}px; height: {HIT_RADIUS * 2}px; border-color: currentColor; opacity: 0.45;",
+                        }
+                    }
                     for (i , dot) in dots.iter().enumerate() {
                         Marker {
                             key: "{i}",
@@ -206,6 +233,16 @@ fn HabitCard(
                                 if dot.lane == Lane::Missed { MISSED_COLOR } else { color },
                             ),
                         }
+                    }
+                    // One transparent layer takes every tap; `nearest` maps it to a
+                    // point, so each point has a 24 px target without overlap.
+                    div {
+                        id: "tap-layer",
+                        class: "absolute inset-0",
+                        onclick: move |e| {
+                            let c = e.element_coordinates();
+                            tapped((c.x.round() as i64, c.y.round() as i64));
+                        },
                     }
                 }
             }

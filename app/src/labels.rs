@@ -40,6 +40,11 @@ pub fn target_text(target: &Target, unit: &str) -> String {
     format!("{} {} {unit}", target.direction.symbol(), target.value)
 }
 
+/// "79.5 kg"; just the number when the tracker has no unit.
+pub fn value_text(value: f64, unit: &str) -> String {
+    format!("{value} {unit}").trim_end().to_string()
+}
+
 /// "since W40", "since 22 Nov", "since Nov 2026": where a target step starts.
 pub fn target_since(target: &Target) -> String {
     let date = target.from.start();
@@ -128,6 +133,13 @@ mod tests {
             target_since(&at_most(Cadence::Monthly, 11, 22)),
             "since Nov 2026"
         );
+    }
+
+    #[test]
+    fn a_value_reads_with_its_unit_when_there_is_one() {
+        assert_eq!(value_text(79.5, "kg"), "79.5 kg");
+        assert_eq!(value_text(80.0, "kg"), "80 kg");
+        assert_eq!(value_text(3.0, ""), "3");
     }
 
     #[test]

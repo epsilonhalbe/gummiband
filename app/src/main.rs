@@ -16,6 +16,7 @@ mod wizard;
 mod export;
 mod overview;
 mod progress;
+mod readout;
 
 use db::SqlitePersistence;
 use wizard::HabitWizard;

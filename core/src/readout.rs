@@ -19,11 +19,13 @@ pub struct ReadoutValue {
 }
 
 /// The target in effect for the period, and whether the value hit it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ReadoutTarget {
     pub target: Target,
     /// `None` when there is no value to judge.
     pub hit: Option<bool>,
+    /// The tracker's unit, so the target reads without a value too.
+    pub unit: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +56,12 @@ pub fn readout(habit: &Habit, point: &HistoryPoint) -> Readout {
             target: None,
         };
     };
+    let unit = || {
+        habit
+            .tracker
+            .as_ref()
+            .map_or_else(String::new, |t| t.unit.clone())
+    };
     Readout {
         period: point.period,
         level: Some(level),
@@ -66,14 +74,12 @@ pub fn readout(habit: &Habit, point: &HistoryPoint) -> Readout {
             }),
         value: point.value.map(|value| ReadoutValue {
             value,
-            unit: habit
-                .tracker
-                .as_ref()
-                .map_or_else(String::new, |t| t.unit.clone()),
+            unit: unit(),
         }),
         target: habit.target_in(point.period).map(|target| ReadoutTarget {
             target,
             hit: point.hit,
+            unit: unit(),
         }),
     }
 }
@@ -212,7 +218,8 @@ mod tests {
             r.target,
             Some(ReadoutTarget {
                 target: t,
-                hit: None
+                hit: None,
+                unit: "kg".into()
             })
         );
     }
@@ -237,14 +244,16 @@ mod tests {
             readout(&h, &before).target,
             Some(ReadoutTarget {
                 target: first,
-                hit: Some(true)
+                hit: Some(true),
+                unit: "kg".into()
             })
         );
         assert_eq!(
             readout(&h, &after).target,
             Some(ReadoutTarget {
                 target: second,
-                hit: Some(false)
+                hit: Some(false),
+                unit: "kg".into()
             })
         );
     }
