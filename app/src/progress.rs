@@ -15,6 +15,7 @@ use gummiband_core::chart::{self, HIT_RADIUS, Lane, PLOT_H, PX_PER_DAY, Range, l
 use crate::marker::{Marker, MarkerKind};
 use crate::readout::{ReadoutView, select, use_selection};
 use crate::streak::StreakView;
+use crate::value_chart::ValueCard;
 use crate::{Store, today};
 
 /// Pinned y-axis width in px.
@@ -118,6 +119,18 @@ pub fn ProgressChart(store: Store) -> Element {
                             history: h.clone(),
                             color: COLORS[i % COLORS.len()],
                             start,
+                            days: n,
+                            tick_xs: ticks.iter().map(|t| t.x).collect::<Vec<_>>(),
+                        }
+                    }
+                    // The tracked-value charts (#28) share this scroll container.
+                    for (i , h) in all.iter().enumerate().filter(|(_, h)| h.habit.tracker.is_some()) {
+                        ValueCard {
+                            key: "v{h.habit.id.0}",
+                            history: h.clone(),
+                            color: COLORS[i % COLORS.len()],
+                            start,
+                            today,
                             days: n,
                             tick_xs: ticks.iter().map(|t| t.x).collect::<Vec<_>>(),
                         }
