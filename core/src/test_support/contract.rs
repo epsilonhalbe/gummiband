@@ -8,7 +8,7 @@ use chrono::NaiveDate;
 use crate::{
     ArchiveError, Cadence, Cell, CheckInError, Direction, Error, FormField, Habit, HabitDraft,
     HabitEdit, HabitId, HabitWindow, Habits, Level, Period, PeriodState, Persistence, Status,
-    Streak, Target, TargetChange, TargetDraft, Tracker, TrackerError, VersionEdit,
+    Streak, Target, TargetChange, TargetDraft, TargetError, Tracker, TrackerError, VersionEdit,
 };
 
 fn day(d: u32) -> NaiveDate {
@@ -120,6 +120,8 @@ where
     a_value_logged_this_period_is_judged_against_the_new_target(Habits::new(fresh().await)).await;
     setting_again_in_the_same_period_replaces_the_step(Habits::new(fresh().await)).await;
     only_the_latest_step_can_be_removed(Habits::new(fresh().await)).await;
+    removing_an_older_step_never_changes_a_past_hit_marker(Habits::new(fresh().await)).await;
+    editing_lists_a_bad_target_together_with_the_other_errors(Habits::new(fresh().await)).await;
     direction_is_per_step(Habits::new(fresh().await)).await;
     a_backfilled_week_is_judged_against_its_own_target(Habits::new(fresh().await)).await;
 }
@@ -549,20 +551,45 @@ async fn only_the_latest_step_can_be_removed<P: Persistence>(h: Habits<P>) {
             step(Direction::AtMost, 85.0, p(15)),
         ]
     );
-    let habit = set_target(&h, habit.id, TargetChange::Remove, 20)
+    // A step from an earlier period is locked: removing it would change how
+    // past values were judged.
+    assert_eq!(
+        set_target(&h, habit.id, TargetChange::Remove, 20)
+            .await
+            .unwrap_err(),
+        Error::Target(TargetError::StepLocked)
+    );
+    // Back in the period it started in, it can go.
+    let habit = set_target(&h, habit.id, TargetChange::Remove, 15)
         .await
         .unwrap();
-    let habit = set_target(&h, habit.id, TargetChange::Remove, 20)
+    assert_eq!(habit.targets, [step(Direction::AtMost, 100.0, p(10))]);
+    let habit = set_target(&h, habit.id, TargetChange::Remove, 10)
         .await
         .unwrap();
     assert_eq!(habit.targets, []);
     weigh(&h, &habit, 20, 50.0, 20).await;
     let c = cell_at(&h, habit.id, 20, 20).await;
     assert_eq!((c.target, c.hit), (None, None));
-    assert!(
+    assert_eq!(
         set_target(&h, habit.id, TargetChange::Remove, 20)
             .await
-            .is_err()
+            .unwrap_err(),
+        Error::Target(TargetError::NothingToRemove)
+    );
+}
+
+async fn removing_an_older_step_never_changes_a_past_hit_marker<P: Persistence>(h: Habits<P>) {
+    let habit = weigh_in(&h, 10, 80.0).await;
+    weigh(&h, &habit, 12, 85.0, 12).await;
+    assert_eq!(cell_at(&h, habit.id, 12, 14).await.hit, Some(false));
+    let _ = set_target(&h, habit.id, TargetChange::Remove, 14)
+        .await
+        .unwrap_err();
+    assert_eq!(cell_at(&h, habit.id, 12, 14).await.hit, Some(false));
+    assert_eq!(
+        cell_at(&h, habit.id, 12, 14).await.target,
+        Some(step(Direction::AtMost, 80.0, p(10)))
     );
 }
 
@@ -1194,6 +1221,34 @@ async fn invalid_edit_lists_every_error_and_changes_nothing<P: Persistence>(h: H
     );
     let w = h.window(Cadence::Daily, day(22)).await.unwrap();
     assert_eq!(w[0].habit, saved);
+}
+
+async fn editing_lists_a_bad_target_together_with_the_other_errors<P: Persistence>(h: Habits<P>) {
+    let saved = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
+    let mut edit = HabitEdit::from_habit(&saved);
+    edit.title = " ".into();
+    edit.target = TargetChange::Set(TargetDraft {
+        direction: Direction::AtMost,
+        value: None,
+    });
+    assert_eq!(
+        fields(h.update_habit(edit, day(22)).await.unwrap_err()),
+        [FormField::Title, FormField::TargetValue]
+    );
+    // A bad tracker comes with a bad target in the same list.
+    let mut edit = HabitEdit::from_habit(&saved);
+    edit.tracker = Some(Tracker {
+        name: "".into(),
+        unit: "kg".into(),
+    });
+    edit.target = TargetChange::Set(TargetDraft {
+        direction: Direction::AtMost,
+        value: None,
+    });
+    assert_eq!(
+        fields(h.update_habit(edit, day(22)).await.unwrap_err()),
+        [FormField::TrackerName, FormField::TargetValue]
+    );
 }
 
 async fn cadence_of_an_existing_habit_cannot_change<P: Persistence>(h: Habits<P>) {

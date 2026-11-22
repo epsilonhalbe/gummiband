@@ -25,7 +25,8 @@ pub use habit::{
     StatusChange, Tracker, Version, VersionEdit, VersionId,
 };
 pub use habits::{
-    ArchiveError, Cell, CheckIn, CheckInError, Error, HabitWindow, Habits, TrackerError,
+    ArchiveError, Cell, CheckIn, CheckInError, Error, HabitWindow, Habits, TargetError,
+    TrackerError,
 };
 pub use history::{HabitHistory, HistoryPoint};
 pub use period::{Cadence, Period, WINDOW_FUTURE, WINDOW_PAST};
