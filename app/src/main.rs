@@ -12,9 +12,8 @@ mod labels;
 mod streak;
 mod wizard;
 
-// Dead code on the host until slice #25 wires the exporter into the UI.
-#[allow(dead_code)]
 mod export;
+mod overview;
 
 use db::SqlitePersistence;
 use wizard::HabitWizard;
@@ -56,17 +55,43 @@ fn today() -> NaiveDate {
 fn App() -> Element {
     // Dioxus runs `use_resource` inside the tokio runtime sqlx needs.
     let store = use_resource(open_store);
+    let mut screen = use_signal(|| Screen::Habits);
     rsx! {
         document::Stylesheet { href: APP_CSS }
-        main { class: "mx-auto max-w-xl p-4 pb-24",
+        main { class: "mx-auto max-w-xl p-4 pb-32",
             match &*store.read() {
                 None => rsx! { span { class: "loading loading-spinner" } },
                 Some(Err(e)) => rsx! { div { class: "alert alert-error", "Database error: {e}" } },
-                Some(Ok(s)) => rsx! { HabitsScreen { store: s.clone() } },
+                Some(Ok(s)) => match screen() {
+                    Screen::Habits => rsx! { HabitsScreen { store: s.clone() } },
+                    Screen::Overview => rsx! { overview::OverviewScreen { store: s.clone() } },
+                },
+            }
+        }
+        div { role: "tablist", class: "dock",
+            for (target , name) in SCREENS {
+                button {
+                    key: "{name}",
+                    role: "tab",
+                    id: "nav-{name}",
+                    class: if screen() == target { "dock-active" } else { "" },
+                    aria_selected: screen() == target,
+                    onclick: move |_| screen.set(target),
+                    span { class: "dock-label", "{name}" }
+                }
             }
         }
     }
 }
+
+/// The two top-level screens, switched from the bottom navigation.
+#[derive(Clone, Copy, PartialEq)]
+enum Screen {
+    Habits,
+    Overview,
+}
+
+const SCREENS: [(Screen, &str); 2] = [(Screen::Habits, "Habits"), (Screen::Overview, "Overview")];
 
 #[component]
 fn HabitsScreen(store: Store) -> Element {
@@ -154,7 +179,7 @@ fn HabitsScreen(store: Store) -> Element {
             }
         } else {
             button {
-                class: "btn btn-circle btn-primary btn-lg fixed bottom-6 right-6 text-2xl",
+                class: "btn btn-circle btn-primary btn-lg fixed bottom-20 right-6 text-2xl",
                 aria_label: "Create habit",
                 onclick: move |_| creating.set(true),
                 "+"
