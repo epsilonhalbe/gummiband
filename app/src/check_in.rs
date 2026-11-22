@@ -4,6 +4,7 @@
 use dioxus::prelude::*;
 use gummiband_core::{Cell, CheckInError, Habit, Level, PeriodState};
 
+use crate::labels::{target_since, target_text};
 use crate::{Store, today};
 
 /// How far the value stepper moves per tap.
@@ -181,6 +182,22 @@ pub fn CheckInPanel(
                         "+"
                     }
                     span { class: "text-sm opacity-70", "{tracker.unit}" }
+                }
+            }
+            if let (Some(tracker), Some(target)) = (&habit.tracker, cell.target) {
+                div { class: "flex items-center gap-2 text-sm", id: "target",
+                    span { class: "opacity-70",
+                        "Target {target_text(&target, &tracker.unit)} {target_since(&target)}"
+                    }
+                    match cell.hit {
+                        Some(true) => rsx! {
+                            span { class: "badge badge-success", id: "target-hit", "target hit" }
+                        },
+                        Some(false) => rsx! {
+                            span { class: "badge badge-ghost", id: "target-missed", "not hit" }
+                        },
+                        None => rsx! {},
+                    }
                 }
             }
             if let Some(e) = error() {

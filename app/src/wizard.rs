@@ -4,10 +4,12 @@
 
 use dioxus::prelude::*;
 use gummiband_core::{
-    Cadence, Error, FormError, Habit, HabitDraft, HabitEdit, HabitId, Level, Status, Step, Tracker,
-    VersionEdit, earliest_step,
+    Cadence, Direction, Error, FormError, Habit, HabitDraft, HabitEdit, HabitId, Level, Period,
+    Status, Step, Target, TargetChange, TargetDraft, Tracker, VersionEdit, earliest_step,
+    target_in_effect,
 };
 
+use crate::labels::{target_since, target_text};
 use crate::{Store, today};
 
 const STEPS: [Step; 3] = [Step::Basics, Step::Cadence, Step::Versions];
@@ -103,6 +105,13 @@ pub fn HabitWizard(
             .and_then(|e| e.tracker.as_ref())
             .map_or(String::new(), |t| t.unit.clone())
     });
+    // The ladder as stored; the form only ever adds a step or drops the latest.
+    let ladder = habit.as_ref().map_or_else(Vec::new, |h| h.targets.clone());
+    let target_open = use_signal(|| false);
+    let target_remove = use_signal(|| false);
+    let history_open = use_signal(|| false);
+    let target_dir = use_signal(|| Direction::AtLeast);
+    let target_val = use_signal(String::new);
     // Once a value is recorded the unit (and the tracker itself) is fixed.
     let lock_store = store.clone();
     let locked = use_resource(move || {
@@ -122,6 +131,19 @@ pub fn HabitWizard(
     let save = move |_| {
         let habits = save_store.0.clone();
         spawn(async move {
+            let draft = TargetDraft {
+                direction: target_dir(),
+                value: target_val().trim().replace(',', ".").parse::<f64>().ok(),
+            };
+            let change = if !tracker_on() {
+                TargetChange::Keep
+            } else if target_remove() {
+                TargetChange::Remove
+            } else if target_open() {
+                TargetChange::Set(draft)
+            } else {
+                TargetChange::Keep
+            };
             let tracker = tracker_on().then(|| Tracker {
                 name: tracker_name(),
                 unit: tracker_unit(),
@@ -138,6 +160,7 @@ pub fn HabitWizard(
                                 if_not: if_not(),
                                 cadence: cadence(),
                                 tracker,
+                                target: change,
                                 versions: versions(),
                             },
                             today(),
@@ -154,6 +177,7 @@ pub fn HabitWizard(
                                 if_not: if_not(),
                                 cadence: cadence(),
                                 tracker,
+                                target: (tracker_on() && target_open()).then_some(draft),
                                 versions: versions()
                                     .into_iter()
                                     .map(|v| (v.level, v.text))
@@ -219,6 +243,7 @@ pub fn HabitWizard(
     });
 
     let current = step();
+    let current_period = Period::containing(cadence(), today());
     rsx! {
         div { class: "card card-border bg-base-100 mb-4",
             div { class: "card-body p-4 gap-3",
@@ -327,6 +352,18 @@ pub fn HabitWizard(
                                     oninput: move |e| tracker_unit.set(e.value()),
                                 }
                             }
+                            if tracker_on() {
+                                {target_section(
+                                    &ladder,
+                                    &tracker_unit(),
+                                    current_period,
+                                    target_open,
+                                    target_remove,
+                                    history_open,
+                                    target_dir,
+                                    target_val,
+                                )}
+                            }
                             if locked {
                                 p { id: "unit-locked", class: "text-sm opacity-60",
                                     "The unit is locked because values are recorded. Clear those check-ins to change it. The name stays editable."
@@ -406,6 +443,133 @@ pub fn HabitWizard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// The targets part of step 2: the first target for a tracker without one,
+/// otherwise the target in effect, set/remove actions and the locked history.
+#[allow(clippy::too_many_arguments)]
+fn target_section(
+    ladder: &[Target],
+    unit: &str,
+    current: Period,
+    mut open: Signal<bool>,
+    mut remove: Signal<bool>,
+    mut history_open: Signal<bool>,
+    mut dir: Signal<Direction>,
+    mut val: Signal<String>,
+) -> Element {
+    let latest = ladder.last().copied();
+    let earlier: Vec<Target> = ladder.iter().rev().skip(1).copied().collect();
+    let effective = target_in_effect(ladder, current);
+    let fields = rsx! {
+        div { class: "flex gap-2", id: "target-fields",
+            select {
+                id: "target-direction",
+                class: "select w-40",
+                onchange: move |e| dir.set(Direction::parse(&e.value()).unwrap_or(Direction::AtLeast)),
+                for d in Direction::ALL {
+                    option {
+                        key: "{d.as_str()}",
+                        value: "{d.as_str()}",
+                        selected: dir() == d,
+                        if d == Direction::AtLeast {
+                            "\u{2265} at least"
+                        } else {
+                            "\u{2264} at most"
+                        }
+                    }
+                }
+            }
+            input {
+                id: "target-value",
+                class: "input w-full",
+                inputmode: "decimal",
+                placeholder: "Target value",
+                value: "{val}",
+                oninput: move |e| val.set(e.value()),
+            }
+        }
+    };
+    rsx! {
+        div { class: "flex flex-col gap-2 border-t border-base-300 pt-3", id: "targets",
+            match (latest, effective) {
+                (None, _) => rsx! {
+                    label { class: "flex items-center gap-2",
+                        input {
+                            r#type: "checkbox",
+                            class: "checkbox",
+                            id: "target-on",
+                            checked: open(),
+                            onchange: move |e| open.set(e.checked()),
+                        }
+                        "Set a target"
+                    }
+                    if open() {
+                        {fields}
+                    }
+                },
+                (Some(latest), shown) => rsx! {
+                    div { id: "target-current", class: "flex items-center justify-between gap-2",
+                        span { class: if remove() { "line-through opacity-60" } else { "" },
+                            "Target: "
+                            b { "{target_text(&shown.unwrap_or(latest), unit)}" }
+                            " {target_since(&shown.unwrap_or(latest))}"
+                        }
+                        if remove() {
+                            button {
+                                class: "btn btn-sm",
+                                id: "target-undo",
+                                onclick: move |_| remove.set(false),
+                                "Undo"
+                            }
+                        } else {
+                            button {
+                                class: "btn btn-sm btn-error btn-outline",
+                                id: "target-remove",
+                                onclick: move |_| {
+                                    remove.set(true);
+                                    open.set(false);
+                                },
+                                "Remove"
+                            }
+                        }
+                    }
+                    if !remove() {
+                        button {
+                            class: "btn btn-sm self-start",
+                            id: "target-new",
+                            onclick: move |_| open.set(!open()),
+                            "Set a new target\u{2026}"
+                        }
+                        if open() {
+                            {fields}
+                            p { class: "text-sm opacity-60",
+                                "Starts this period and never changes earlier ones. Replaces the current target if that started this period."
+                            }
+                        }
+                    }
+                    if !earlier.is_empty() {
+                        button {
+                            class: "btn btn-sm btn-ghost self-start",
+                            id: "target-history",
+                            onclick: move |_| history_open.set(!history_open()),
+                            "History ({earlier.len()})"
+                        }
+                        if history_open() {
+                            ul { class: "flex flex-col gap-1", id: "target-history-list",
+                                for (i , t) in earlier.iter().enumerate() {
+                                    li { key: "{i}", class: "flex items-center justify-between text-sm opacity-70",
+                                        span { "{target_text(t, unit)} {target_since(t)}" }
+                                        span { class: "badge badge-ghost", "locked" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
             }
         }
     }
