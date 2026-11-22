@@ -2,7 +2,7 @@ amends "package://github.com/jdx/hk/releases/download/v2.8.0/hk@2.8.0#/Config.pk
 import "package://github.com/jdx/hk/releases/download/v2.8.0/hk@2.8.0#/Builtins.pkl"
 
 // Scan committed history only (`gitleaks git`): the builtin scans the working
-// directory, which includes gitignored target/ output and local secrets.
+// directory, which includes gitignored target/ output.
 local gitleaks_history = new Step {
     check = "gitleaks git --no-banner --redact ."
 }
