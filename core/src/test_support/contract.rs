@@ -78,6 +78,9 @@ async fn check_in_marks_the_current_period_done<P: Persistence>(h: Habits<P>) {
         .await
         .unwrap();
     assert_eq!(state_of(&h, 22, 7).await, PeriodState::Done(Level::Plus));
+    let w = h.window(Cadence::Daily, day(22)).await.unwrap();
+    assert_eq!(w[0].cells[7].version, Some(v));
+    assert_eq!(w[0].cells[6].version, None);
 }
 
 async fn checking_in_again_replaces<P: Persistence>(h: Habits<P>) {
