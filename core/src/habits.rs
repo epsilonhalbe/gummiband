@@ -4,9 +4,9 @@ use chrono::NaiveDate;
 
 use crate::streak::streak;
 use crate::{
-    Cadence, FormError, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate, Level,
-    NewHabit, Period, PeriodState, Persistence, Status, StatusChange, StorageError, Streak,
-    Tracker, VersionId, WINDOW_FUTURE, WINDOW_PAST,
+    Cadence, Direction, FormError, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate,
+    Level, NewHabit, Period, PeriodState, Persistence, Status, StatusChange, StorageError, Streak,
+    Target, TargetChange, TargetDraft, Tracker, VersionId, WINDOW_FUTURE, WINDOW_PAST,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,6 +168,10 @@ pub struct Cell {
     pub version: Option<VersionId>,
     /// The value recorded with the check-in, when the period is done.
     pub value: Option<f64>,
+    /// The target in effect for this period, if the habit has one by then.
+    pub target: Option<Target>,
+    /// Whether the recorded value hit `target`; `None` without a value or target.
+    pub hit: Option<bool>,
 }
 
 /// One habit with its 15 cells.
@@ -193,6 +197,18 @@ impl<P: Persistence> Habits<P> {
         let mut errors = Vec::new();
         let title = checked_title(&draft.title, &mut errors);
         let tracker = checked_tracker(draft.tracker, &mut errors);
+        let created = Period::containing(draft.cadence, today);
+        let targets = match draft.target {
+            Some(t) => checked_target(t, tracker.is_some(), &mut errors)
+                .map(|(direction, value)| Target {
+                    direction,
+                    value,
+                    from: created,
+                })
+                .into_iter()
+                .collect(),
+            None => Vec::new(),
+        };
         let versions: Vec<(Level, String)> = draft
             .versions
             .into_iter()
@@ -214,8 +230,9 @@ impl<P: Persistence> Habits<P> {
             what: draft.what.trim().to_string(),
             if_not: draft.if_not.trim().to_string(),
             cadence: draft.cadence,
-            created: Period::containing(draft.cadence, today),
+            created,
             tracker,
+            targets,
             versions,
         };
         Ok(self.store.insert_habit(habit).await?)
@@ -223,7 +240,7 @@ impl<P: Persistence> Habits<P> {
 
     /// Edit an existing habit. Text changes; versions keep their ids; the
     /// cadence cannot change. Versions the edit leaves out are untouched.
-    pub async fn update_habit(&self, edit: HabitEdit) -> Result<Habit, Error> {
+    pub async fn update_habit(&self, edit: HabitEdit, today: NaiveDate) -> Result<Habit, Error> {
         let habit = self
             .store
             .habit(edit.id)
@@ -292,10 +309,40 @@ impl<P: Persistence> Habits<P> {
                 Some(_) => {}
             }
         }
+        let mut targets = habit.targets.clone();
+        if tracker.is_none() {
+            targets.clear();
+        }
+        match edit.target {
+            TargetChange::Keep => {}
+            TargetChange::Remove => {
+                if targets.pop().is_none() {
+                    return Err(Error::Invalid("There is no target to remove.".into()));
+                }
+            }
+            TargetChange::Set(draft) => {
+                let mut errors = Vec::new();
+                let set = checked_target(draft, tracker.is_some(), &mut errors);
+                let Some((direction, value)) = set else {
+                    return Err(Error::Validation(errors));
+                };
+                let current = Period::containing(habit.cadence, today);
+                // At most one step starts in a period: the latest is replaced.
+                if targets.last().is_some_and(|t| t.from >= current) {
+                    targets.pop();
+                }
+                targets.push(Target {
+                    direction,
+                    value,
+                    from: current,
+                });
+            }
+        }
         let update = HabitUpdate {
             id: habit.id,
             title,
             tracker,
+            targets,
             why: edit.why.trim().to_string(),
             what: edit.what.trim().to_string(),
             if_not: edit.if_not.trim().to_string(),
@@ -412,6 +459,11 @@ impl<P: Persistence> Habits<P> {
                             value: done
                                 .filter(|_| matches!(state, PeriodState::Done(_)))
                                 .and_then(|c| c.value),
+                            target: habit.target_in(period),
+                            hit: done
+                                .filter(|_| matches!(state, PeriodState::Done(_)))
+                                .and_then(|c| c.value)
+                                .and_then(|v| habit.hit(period, v)),
                         }
                     })
                     .collect();
@@ -582,6 +634,31 @@ fn checked_tracker(raw: Option<Tracker>, errors: &mut Vec<FormError>) -> Option<
         ));
     }
     Some(Tracker { name, unit })
+}
+
+/// Direction and value of a target, or why it is not valid.
+fn checked_target(
+    raw: TargetDraft,
+    has_tracker: bool,
+    errors: &mut Vec<FormError>,
+) -> Option<(Direction, f64)> {
+    if !has_tracker {
+        errors.push(FormError::new(
+            FormField::TargetValue,
+            "A target needs a tracker.",
+        ));
+        return None;
+    }
+    match raw.value.filter(|v| v.is_finite()) {
+        Some(value) => Some((raw.direction, value)),
+        None => {
+            errors.push(FormError::new(
+                FormField::TargetValue,
+                "A target needs a number.",
+            ));
+            None
+        }
+    }
 }
 
 fn missing_version(level: Level) -> FormError {

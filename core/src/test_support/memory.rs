@@ -24,6 +24,7 @@ impl Persistence for MemoryPersistence {
             if_not: new.if_not,
             cadence: new.cadence,
             tracker: new.tracker,
+            targets: new.targets,
             created: new.created,
             history: vec![StatusChange {
                 status: Status::Active,
@@ -93,6 +94,7 @@ impl Persistence for MemoryPersistence {
         habit.what = update.what;
         habit.if_not = update.if_not;
         habit.tracker = update.tracker;
+        habit.targets = update.targets;
         for (id, text) in update.edited {
             if let Some(v) = habit.versions.iter_mut().find(|v| v.id == id) {
                 v.text = text;
