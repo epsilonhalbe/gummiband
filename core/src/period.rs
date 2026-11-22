@@ -4,8 +4,8 @@ use chrono::{Datelike, Duration, Months, NaiveDate, Weekday};
 pub const WINDOW_PAST: i64 = 7;
 pub const WINDOW_FUTURE: i64 = 7;
 
-/// How often a habit recurs. Weekly and monthly periods exist, but the facade
-/// only accepts daily habits until their strips are built.
+/// How often a habit recurs. Every cadence has its own periods, window and
+/// keys; the facade treats them alike.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Cadence {
     Daily,

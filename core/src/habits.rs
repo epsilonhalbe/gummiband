@@ -557,17 +557,14 @@ impl<P: Persistence> Habits<P> {
             .habit(habit)
             .await?
             .ok_or(CheckInError::UnknownHabit)?;
-        let current = Period::containing(habit.cadence, today);
         let check_ins = self.store.check_ins(habit.cadence).await?;
-        let done: HashMap<Period, Level> = check_ins
-            .iter()
-            .filter(|c| c.habit == habit.id)
-            .map(|c| (c.period, c.level))
-            .collect();
-        let states = std::iter::successors(Some(habit.created), |p| Some(p.offset(1)))
-            .take_while(|p| *p <= current)
-            .map(|p| habit.state_with(p, current, done.get(&p).copied()));
-        Ok(streak(states))
+        // The same reading of done and missed as the chart and the export.
+        let points = history::points(&habit, today, |p| {
+            check_ins
+                .iter()
+                .find(|c| c.habit == habit.id && c.period == p)
+        });
+        Ok(streak(points.iter().map(|p| p.state)))
     }
 
     /// Whether any check-in of `habit` carries a value, which locks the unit.
