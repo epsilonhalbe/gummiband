@@ -15,9 +15,11 @@ pub mod test_support;
 pub use form::{FormError, FormField, Step, earliest_step};
 pub use habit::{
     Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate, Level, NewHabit, PeriodState, Status,
-    StatusChange, Version, VersionEdit, VersionId,
+    StatusChange, Tracker, Version, VersionEdit, VersionId,
 };
-pub use habits::{ArchiveError, Cell, CheckIn, CheckInError, Error, HabitWindow, Habits};
+pub use habits::{
+    ArchiveError, Cell, CheckIn, CheckInError, Error, HabitWindow, Habits, TrackerError,
+};
 pub use period::{Cadence, Period, WINDOW_FUTURE, WINDOW_PAST};
 pub use persistence::{Persistence, StorageError};
 pub use streak::{Streak, streak};

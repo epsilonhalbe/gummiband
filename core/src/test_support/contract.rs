@@ -7,7 +7,8 @@ use chrono::NaiveDate;
 
 use crate::{
     ArchiveError, Cadence, CheckInError, Error, FormField, Habit, HabitDraft, HabitEdit, HabitId,
-    HabitWindow, Habits, Level, Period, PeriodState, Persistence, Status, Streak, VersionEdit,
+    HabitWindow, Habits, Level, Period, PeriodState, Persistence, Status, Streak, Tracker,
+    TrackerError, VersionEdit,
 };
 
 fn day(d: u32) -> NaiveDate {
@@ -21,6 +22,7 @@ pub fn draft(title: &str) -> HabitDraft {
         what: String::new(),
         if_not: String::new(),
         cadence: Cadence::Daily,
+        tracker: None,
         versions: vec![
             (Level::Mini, "1 page".into()),
             (Level::Plus, "10 pages".into()),
@@ -95,6 +97,206 @@ where
     archived_versions_are_rejected_for_new_and_backfilled_check_ins(Habits::new(fresh().await))
         .await;
     archiving_needs_a_known_habit_and_version(Habits::new(fresh().await)).await;
+    a_value_is_stored_with_its_check_in(Habits::new(fresh().await)).await;
+    logging_again_replaces_the_value(Habits::new(fresh().await)).await;
+    clearing_drops_the_value(Habits::new(fresh().await)).await;
+    values_need_a_tracker_and_a_real_number(Habits::new(fresh().await)).await;
+    the_unit_locks_with_the_first_value_but_the_name_stays_editable(Habits::new(fresh().await))
+        .await;
+    a_tracker_with_values_cannot_be_removed(Habits::new(fresh().await)).await;
+    a_tracker_needs_a_name_and_a_unit(Habits::new(fresh().await)).await;
+    a_tracker_can_be_added_to_an_existing_habit(Habits::new(fresh().await)).await;
+}
+
+fn tracked(title: &str) -> HabitDraft {
+    HabitDraft {
+        tracker: Some(Tracker {
+            name: "Weight".into(),
+            unit: "kg".into(),
+        }),
+        ..draft(title)
+    }
+}
+
+async fn value_at<P: Persistence>(h: &Habits<P>, d: u32) -> Option<f64> {
+    h.window(Cadence::Daily, day(22)).await.unwrap()[0].cells[(7 + d as i64 - 22) as usize].value
+}
+
+async fn a_value_is_stored_with_its_check_in<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(tracked("Weigh"), day(10)).await.unwrap();
+    assert_eq!(habit.tracker.as_ref().unwrap().unit, "kg");
+    let v = version(&habit, Level::Mini);
+    h.check_in_valued(habit.id, p(22), Level::Mini, v, Some(82.5), day(22))
+        .await
+        .unwrap();
+    assert_eq!(value_at(&h, 22).await, Some(82.5));
+    assert_eq!(value_at(&h, 21).await, None);
+    // A check-in without a value on a tracked habit is fine.
+    h.check_in(habit.id, p(21), Level::Mini, v, day(22))
+        .await
+        .unwrap();
+    assert_eq!(value_at(&h, 21).await, None);
+}
+
+async fn logging_again_replaces_the_value<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
+    let mini = version(&habit, Level::Mini);
+    let plus = version(&habit, Level::Plus);
+    h.check_in_valued(habit.id, p(22), Level::Mini, mini, Some(82.5), day(22))
+        .await
+        .unwrap();
+    h.check_in_valued(habit.id, p(22), Level::Plus, plus, Some(81.0), day(22))
+        .await
+        .unwrap();
+    assert_eq!(value_at(&h, 22).await, Some(81.0));
+    h.check_in_valued(habit.id, p(22), Level::Plus, plus, None, day(22))
+        .await
+        .unwrap();
+    assert_eq!(value_at(&h, 22).await, None);
+}
+
+async fn clearing_drops_the_value<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
+    let v = version(&habit, Level::Mini);
+    h.check_in_valued(habit.id, p(22), Level::Mini, v, Some(82.5), day(22))
+        .await
+        .unwrap();
+    h.clear(habit.id, p(22), day(22)).await.unwrap();
+    assert_eq!(value_at(&h, 22).await, None);
+    h.check_in(habit.id, p(22), Level::Mini, v, day(22))
+        .await
+        .unwrap();
+    assert_eq!(value_at(&h, 22).await, None);
+}
+
+async fn values_need_a_tracker_and_a_real_number<P: Persistence>(h: Habits<P>) {
+    let plain = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    let v = version(&plain, Level::Mini);
+    refused(
+        h.check_in_valued(plain.id, p(22), Level::Mini, v, Some(1.0), day(22))
+            .await,
+        CheckInError::NoTracker,
+    );
+    assert_eq!(state_of(&h, 22, 7).await, PeriodState::Pending);
+    let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
+    let v = version(&habit, Level::Mini);
+    for bad in [f64::NAN, f64::INFINITY] {
+        refused(
+            h.check_in_valued(habit.id, p(22), Level::Mini, v, Some(bad), day(22))
+                .await,
+            CheckInError::InvalidValue,
+        );
+    }
+}
+
+async fn the_unit_locks_with_the_first_value_but_the_name_stays_editable<P: Persistence>(
+    h: Habits<P>,
+) {
+    let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
+    assert!(!h.unit_locked(habit.id).await.unwrap());
+    // Without values the unit may change.
+    let mut edit = HabitEdit::from_habit(&habit);
+    edit.tracker.as_mut().unwrap().unit = "lb".into();
+    assert_eq!(
+        h.update_habit(edit).await.unwrap().tracker.unwrap().unit,
+        "lb"
+    );
+    let v = version(&habit, Level::Mini);
+    h.check_in_valued(habit.id, p(22), Level::Mini, v, Some(82.5), day(22))
+        .await
+        .unwrap();
+    assert!(h.unit_locked(habit.id).await.unwrap());
+    let stored = h.window(Cadence::Daily, day(22)).await.unwrap()[0]
+        .habit
+        .clone();
+    let mut edit = HabitEdit::from_habit(&stored);
+    edit.tracker.as_mut().unwrap().unit = "kg".into();
+    assert_eq!(
+        h.update_habit(edit).await.unwrap_err(),
+        Error::Tracker(TrackerError::UnitLocked)
+    );
+    // Rewriting the same unit (with padding) and renaming are fine.
+    let mut edit = HabitEdit::from_habit(&stored);
+    edit.tracker = Some(Tracker {
+        name: " Body weight ".into(),
+        unit: " lb ".into(),
+    });
+    let t = h.update_habit(edit).await.unwrap().tracker.unwrap();
+    assert_eq!((t.name.as_str(), t.unit.as_str()), ("Body weight", "lb"));
+    // Clearing the only value unlocks the unit again.
+    h.clear(habit.id, p(22), day(22)).await.unwrap();
+    assert!(!h.unit_locked(habit.id).await.unwrap());
+}
+
+async fn a_tracker_with_values_cannot_be_removed<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
+    let mut no_tracker = HabitEdit::from_habit(&habit);
+    no_tracker.tracker = None;
+    // Without values it can go.
+    assert!(
+        h.update_habit(no_tracker.clone())
+            .await
+            .unwrap()
+            .tracker
+            .is_none()
+    );
+    let habit = h.save_habit(tracked("Weigh again"), day(22)).await.unwrap();
+    let v = version(&habit, Level::Mini);
+    h.check_in_valued(habit.id, p(22), Level::Mini, v, Some(1.0), day(22))
+        .await
+        .unwrap();
+    let mut no_tracker = HabitEdit::from_habit(&habit);
+    no_tracker.tracker = None;
+    assert_eq!(
+        h.update_habit(no_tracker).await.unwrap_err(),
+        Error::Tracker(TrackerError::HasValues)
+    );
+}
+
+async fn a_tracker_needs_a_name_and_a_unit<P: Persistence>(h: Habits<P>) {
+    let mut bad = tracked("  ");
+    bad.tracker = Some(Tracker {
+        name: " ".into(),
+        unit: "".into(),
+    });
+    assert_eq!(
+        fields(h.save_habit(bad, day(22)).await.unwrap_err()),
+        [
+            FormField::Title,
+            FormField::TrackerName,
+            FormField::TrackerUnit
+        ]
+    );
+    let mut no_unit = tracked("Weigh");
+    no_unit.tracker.as_mut().unwrap().unit = " ".into();
+    assert_eq!(
+        fields(h.save_habit(no_unit, day(22)).await.unwrap_err()),
+        [FormField::TrackerUnit]
+    );
+    let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
+    let mut edit = HabitEdit::from_habit(&habit);
+    edit.tracker.as_mut().unwrap().name = "".into();
+    assert_eq!(
+        fields(h.update_habit(edit).await.unwrap_err()),
+        [FormField::TrackerName]
+    );
+    assert!(h.window(Cadence::Daily, day(22)).await.unwrap()[0].habit == habit);
+}
+
+async fn a_tracker_can_be_added_to_an_existing_habit<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    assert_eq!(habit.tracker, None);
+    let mut edit = HabitEdit::from_habit(&habit);
+    edit.tracker = Some(Tracker {
+        name: "Pages".into(),
+        unit: "pages".into(),
+    });
+    let habit = h.update_habit(edit).await.unwrap();
+    let v = version(&habit, Level::Mini);
+    h.check_in_valued(habit.id, p(22), Level::Mini, v, Some(12.0), day(22))
+        .await
+        .unwrap();
+    assert_eq!(value_at(&h, 22).await, Some(12.0));
 }
 
 /// A habit with a second mini version; returns (habit, first mini, second mini).

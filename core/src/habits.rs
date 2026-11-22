@@ -6,7 +6,7 @@ use crate::streak::streak;
 use crate::{
     Cadence, FormError, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate, Level,
     NewHabit, Period, PeriodState, Persistence, Status, StatusChange, StorageError, Streak,
-    VersionId, WINDOW_FUTURE, WINDOW_PAST,
+    Tracker, VersionId, WINDOW_FUTURE, WINDOW_PAST,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +19,8 @@ pub enum Error {
     Archive(ArchiveError),
     /// A form save broke one or more rules; every one is listed, in step order.
     Validation(Vec<FormError>),
+    /// A tracker change was refused; see [`TrackerError`].
+    Tracker(TrackerError),
     Storage(StorageError),
 }
 
@@ -37,6 +39,35 @@ pub enum CheckInError {
     /// The version belongs to a different level than the one chosen.
     VersionLevelMismatch,
     VersionArchived,
+    /// A value was given for a habit without a tracker.
+    NoTracker,
+    /// The value is not a finite number.
+    InvalidValue,
+}
+
+/// Why a tracker change was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackerError {
+    /// Values exist, so the unit stays as it is.
+    UnitLocked,
+    /// Values exist, so the tracker cannot be removed (v1 rule: removing it
+    /// would orphan them; clear the check-ins first).
+    HasValues,
+}
+
+impl std::fmt::Display for TrackerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            TrackerError::UnitLocked => "The unit can't change once a value is recorded.",
+            TrackerError::HasValues => "A tracker with recorded values can't be removed.",
+        })
+    }
+}
+
+impl From<TrackerError> for Error {
+    fn from(e: TrackerError) -> Self {
+        Error::Tracker(e)
+    }
 }
 
 impl std::fmt::Display for CheckInError {
@@ -49,6 +80,8 @@ impl std::fmt::Display for CheckInError {
             CheckInError::UnknownVersion => "That version doesn't belong to this habit.",
             CheckInError::VersionLevelMismatch => "That version belongs to another level.",
             CheckInError::VersionArchived => "That version is archived.",
+            CheckInError::NoTracker => "This habit has no tracker to record a value in.",
+            CheckInError::InvalidValue => "The value must be a number.",
         })
     }
 }
@@ -92,12 +125,15 @@ impl From<CheckInError> for Error {
 }
 
 /// One period of one habit done at a level with one of that level's versions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CheckIn {
     pub habit: HabitId,
     pub period: Period,
     pub level: Level,
     pub version: VersionId,
+    /// The tracker value recorded with this check-in. `f64`: values are
+    /// user-typed decimals that are only displayed and compared, never summed.
+    pub value: Option<f64>,
 }
 
 impl From<StorageError> for Error {
@@ -112,6 +148,7 @@ impl std::fmt::Display for Error {
             Error::Invalid(m) => f.write_str(m),
             Error::CheckIn(e) => e.fmt(f),
             Error::Archive(e) => e.fmt(f),
+            Error::Tracker(e) => e.fmt(f),
             Error::Validation(errors) => {
                 let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
                 f.write_str(&messages.join(" "))
@@ -123,16 +160,18 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Cell {
     pub period: Period,
     pub state: PeriodState,
     /// The version the check-in used, when the period is done.
     pub version: Option<VersionId>,
+    /// The value recorded with the check-in, when the period is done.
+    pub value: Option<f64>,
 }
 
 /// One habit with its 15 cells.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HabitWindow {
     pub habit: Habit,
     pub cells: Vec<Cell>,
@@ -153,6 +192,7 @@ impl<P: Persistence> Habits<P> {
     pub async fn save_habit(&self, draft: HabitDraft, today: NaiveDate) -> Result<Habit, Error> {
         let mut errors = Vec::new();
         let title = checked_title(&draft.title, &mut errors);
+        let tracker = checked_tracker(draft.tracker, &mut errors);
         let versions: Vec<(Level, String)> = draft
             .versions
             .into_iter()
@@ -175,6 +215,7 @@ impl<P: Persistence> Habits<P> {
             if_not: draft.if_not.trim().to_string(),
             cadence: draft.cadence,
             created: Period::containing(draft.cadence, today),
+            tracker,
             versions,
         };
         Ok(self.store.insert_habit(habit).await?)
@@ -190,6 +231,7 @@ impl<P: Persistence> Habits<P> {
             .ok_or_else(|| Error::Invalid("That habit no longer exists.".into()))?;
         let mut errors = Vec::new();
         let title = checked_title(&edit.title, &mut errors);
+        let tracker = checked_tracker(edit.tracker, &mut errors);
         if edit.cadence != habit.cadence {
             errors.push(FormError::new(
                 FormField::Cadence,
@@ -241,9 +283,19 @@ impl<P: Persistence> Habits<P> {
             errors.sort_by_key(|e| e.field.step());
             return Err(Error::Validation(errors));
         }
+        if tracker != habit.tracker && habit.tracker.is_some() && self.has_values(&habit).await? {
+            match &tracker {
+                None => return Err(TrackerError::HasValues.into()),
+                Some(t) if Some(&t.unit) != habit.tracker.as_ref().map(|o| &o.unit) => {
+                    return Err(TrackerError::UnitLocked.into());
+                }
+                Some(_) => {}
+            }
+        }
         let update = HabitUpdate {
             id: habit.id,
             title,
+            tracker,
             why: edit.why.trim().to_string(),
             what: edit.what.trim().to_string(),
             if_not: edit.if_not.trim().to_string(),
@@ -357,6 +409,9 @@ impl<P: Persistence> Habits<P> {
                             version: done
                                 .filter(|_| matches!(state, PeriodState::Done(_)))
                                 .map(|c| c.version),
+                            value: done
+                                .filter(|_| matches!(state, PeriodState::Done(_)))
+                                .and_then(|c| c.value),
                         }
                     })
                     .collect();
@@ -385,6 +440,25 @@ impl<P: Persistence> Habits<P> {
         Ok(streak(states))
     }
 
+    /// Whether any check-in of `habit` carries a value, which locks the unit.
+    pub async fn unit_locked(&self, habit: HabitId) -> Result<bool, Error> {
+        let habit = self
+            .store
+            .habit(habit)
+            .await?
+            .ok_or(CheckInError::UnknownHabit)?;
+        self.has_values(&habit).await
+    }
+
+    async fn has_values(&self, habit: &Habit) -> Result<bool, Error> {
+        Ok(self
+            .store
+            .check_ins(habit.cadence)
+            .await?
+            .iter()
+            .any(|c| c.habit == habit.id && c.value.is_some()))
+    }
+
     /// Log `period` as done at `level` with `version`, replacing any earlier
     /// check-in for that period.
     pub async fn check_in(
@@ -393,6 +467,22 @@ impl<P: Persistence> Habits<P> {
         period: Period,
         level: Level,
         version: VersionId,
+        today: NaiveDate,
+    ) -> Result<CheckIn, Error> {
+        self.check_in_valued(habit, period, level, version, None, today)
+            .await
+    }
+
+    /// Like [`Habits::check_in`], also recording the tracker `value`. Logging
+    /// again replaces the value; `None` drops it. Only habits with a tracker
+    /// take a value, and it must be finite.
+    pub async fn check_in_valued(
+        &self,
+        habit: HabitId,
+        period: Period,
+        level: Level,
+        version: VersionId,
+        value: Option<f64>,
         today: NaiveDate,
     ) -> Result<CheckIn, Error> {
         let habit = self.editable(habit, period, today).await?;
@@ -407,11 +497,20 @@ impl<P: Persistence> Habits<P> {
         if v.archived {
             return Err(CheckInError::VersionArchived.into());
         }
+        if let Some(value) = value {
+            if habit.tracker.is_none() {
+                return Err(CheckInError::NoTracker.into());
+            }
+            if !value.is_finite() {
+                return Err(CheckInError::InvalidValue.into());
+            }
+        }
         let check_in = CheckIn {
             habit: habit.id,
             period,
             level,
             version,
+            value,
         };
         self.store.set_check_in(check_in).await?;
         Ok(check_in)
@@ -464,6 +563,25 @@ fn checked_title(raw: &str, errors: &mut Vec<FormError>) -> String {
         errors.push(FormError::new(FormField::Title, "A habit needs a title."));
     }
     title
+}
+
+/// Trimmed tracker; a half-filled one reports what is missing.
+fn checked_tracker(raw: Option<Tracker>, errors: &mut Vec<FormError>) -> Option<Tracker> {
+    let t = raw?;
+    let (name, unit) = (t.name.trim().to_string(), t.unit.trim().to_string());
+    if name.is_empty() {
+        errors.push(FormError::new(
+            FormField::TrackerName,
+            "A tracker needs a name.",
+        ));
+    }
+    if unit.is_empty() {
+        errors.push(FormError::new(
+            FormField::TrackerUnit,
+            "A tracker needs a unit.",
+        ));
+    }
+    Some(Tracker { name, unit })
 }
 
 fn missing_version(level: Level) -> FormError {
