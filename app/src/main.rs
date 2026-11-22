@@ -9,11 +9,13 @@ use gummiband_core::{
 mod check_in;
 mod db;
 mod labels;
+mod marker;
 mod streak;
 mod wizard;
 
 mod export;
 mod overview;
+mod progress;
 
 use db::SqlitePersistence;
 use wizard::HabitWizard;
