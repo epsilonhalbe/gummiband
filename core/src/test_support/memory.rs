@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 
 use crate::{
-    Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, Persistence, StorageError,
-    Version, VersionId,
+    Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, Persistence, Status,
+    StatusChange, StorageError, Version, VersionId,
 };
 
 #[derive(Default)]
@@ -24,6 +24,10 @@ impl Persistence for MemoryPersistence {
             if_not: new.if_not,
             cadence: new.cadence,
             created: new.created,
+            history: vec![StatusChange {
+                status: Status::Active,
+                from: new.created,
+            }],
             versions: new
                 .versions
                 .into_iter()
@@ -101,6 +105,20 @@ impl Persistence for MemoryPersistence {
                 archived: false,
             });
         }
+        Ok(habit.clone())
+    }
+
+    async fn set_status_history(
+        &self,
+        id: HabitId,
+        history: Vec<StatusChange>,
+    ) -> Result<Habit, StorageError> {
+        let mut habits = self.habits.lock().unwrap();
+        let habit = habits
+            .iter_mut()
+            .find(|h| h.id == id)
+            .ok_or_else(|| StorageError("no such habit".into()))?;
+        habit.history = history;
         Ok(habit.clone())
     }
 }
