@@ -16,6 +16,8 @@ pub enum Step {
 pub enum FormField {
     Title,
     Cadence,
+    TrackerName,
+    TrackerUnit,
     /// The versions of one level.
     Versions(Level),
 }
@@ -24,7 +26,7 @@ impl FormField {
     pub fn step(self) -> Step {
         match self {
             FormField::Title => Step::Basics,
-            FormField::Cadence => Step::Cadence,
+            FormField::Cadence | FormField::TrackerName | FormField::TrackerUnit => Step::Cadence,
             FormField::Versions(_) => Step::Versions,
         }
     }
@@ -73,6 +75,20 @@ mod tests {
         assert_eq!(earliest_step(&errors), Some(Step::Cadence));
         let all = [err(FormField::Versions(Level::Plus)), err(FormField::Title)];
         assert_eq!(earliest_step(&all), Some(Step::Basics));
+    }
+
+    #[test]
+    fn tracker_errors_land_on_step_two() {
+        for field in [FormField::TrackerName, FormField::TrackerUnit] {
+            assert_eq!(earliest_step(&[err(field)]), Some(Step::Cadence));
+        }
+        let mixed = [
+            err(FormField::Versions(Level::Mini)),
+            err(FormField::TrackerUnit),
+        ];
+        assert_eq!(earliest_step(&mixed), Some(Step::Cadence));
+        let with_title = [err(FormField::TrackerName), err(FormField::Title)];
+        assert_eq!(earliest_step(&with_title), Some(Step::Basics));
     }
 
     #[test]
