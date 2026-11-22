@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use gummiband_core::{
-    Cadence, CheckIn, Habit, HabitId, Level, NewHabit, Period, Persistence, StorageError, Version,
-    VersionId,
+    Cadence, CheckIn, Habit, HabitId, HabitUpdate, Level, NewHabit, Period, Persistence,
+    StorageError, Version, VersionId,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
@@ -84,15 +84,20 @@ fn corrupt(what: &str, value: &str) -> StorageError {
 impl Persistence for SqlitePersistence {
     async fn insert_habit(&self, new: NewHabit) -> Result<Habit, StorageError> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        let habit_id =
-            sqlx::query("INSERT INTO habit (title, cadence, created_period) VALUES (?, ?, ?)")
-                .bind(&new.title)
-                .bind(new.cadence.as_str())
-                .bind(new.created.key())
-                .execute(&mut *tx)
-                .await
-                .map_err(storage)?
-                .last_insert_rowid();
+        let habit_id = sqlx::query(
+            "INSERT INTO habit (title, why, what, if_not, cadence, created_period) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&new.title)
+        .bind(&new.why)
+        .bind(&new.what)
+        .bind(&new.if_not)
+        .bind(new.cadence.as_str())
+        .bind(new.created.key())
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?
+        .last_insert_rowid();
         let mut versions = Vec::new();
         for (level, text) in new.versions {
             let id = sqlx::query("INSERT INTO version (habit_id, level, text) VALUES (?, ?, ?)")
@@ -114,6 +119,9 @@ impl Persistence for SqlitePersistence {
         Ok(Habit {
             id: HabitId(habit_id),
             title: new.title,
+            why: new.why,
+            what: new.what,
+            if_not: new.if_not,
             cadence: new.cadence,
             created: new.created,
             versions,
@@ -122,7 +130,7 @@ impl Persistence for SqlitePersistence {
 
     async fn habits(&self, cadence: Cadence) -> Result<Vec<Habit>, StorageError> {
         let rows = sqlx::query(
-            "SELECT id, title, created_period FROM habit WHERE cadence = ? ORDER BY id",
+            "SELECT id, title, why, what, if_not, created_period FROM habit WHERE cadence = ? ORDER BY id",
         )
         .bind(cadence.as_str())
         .fetch_all(&self.pool)
@@ -153,6 +161,9 @@ impl Persistence for SqlitePersistence {
             habits.push(Habit {
                 id: HabitId(id),
                 title: row.get("title"),
+                why: row.get("why"),
+                what: row.get("what"),
+                if_not: row.get("if_not"),
                 cadence,
                 created,
                 versions,
@@ -222,6 +233,41 @@ impl Persistence for SqlitePersistence {
         }
         Ok(out)
     }
+
+    async fn update_habit(&self, update: HabitUpdate) -> Result<Habit, StorageError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        sqlx::query("UPDATE habit SET title = ?, why = ?, what = ?, if_not = ? WHERE id = ?")
+            .bind(&update.title)
+            .bind(&update.why)
+            .bind(&update.what)
+            .bind(&update.if_not)
+            .bind(update.id.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        for (id, text) in &update.edited {
+            sqlx::query("UPDATE version SET text = ? WHERE id = ? AND habit_id = ?")
+                .bind(text)
+                .bind(id.0)
+                .bind(update.id.0)
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?;
+        }
+        for (level, text) in &update.added {
+            sqlx::query("INSERT INTO version (habit_id, level, text) VALUES (?, ?, ?)")
+                .bind(update.id.0)
+                .bind(level.as_str())
+                .bind(text)
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?;
+        }
+        tx.commit().await.map_err(storage)?;
+        self.habit(update.id)
+            .await?
+            .ok_or_else(|| StorageError("habit vanished during update".into()))
+    }
 }
 
 #[cfg(test)]
@@ -250,7 +296,7 @@ mod tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(n, 2);
+        assert_eq!(n, sqlx::migrate!("./migrations").iter().count() as i64);
     }
 
     #[tokio::test]
