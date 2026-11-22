@@ -2,6 +2,12 @@ use dioxus::prelude::*;
 
 mod db;
 
+// Dead code on the host until slice #25 wires the exporter into the UI.
+#[allow(dead_code)]
+mod export;
+#[cfg(target_os = "android")]
+use export::Exporter;
+
 const APP_CSS: Asset = asset!("/assets/app.css");
 
 fn main() {
@@ -42,7 +48,50 @@ fn App() -> Element {
         document::Stylesheet { href: APP_CSS }
         main { class: "p-6",
             h1 { class: "text-2xl font-bold", "Hello, gummiband" }
+            // Spike #13: sqlx + bundled SQLite.
             p { class: "mt-4 break-all", id: "spike", "{status}" }
+            // Spike #14: Android share sheet.
+            ExportButtons {}
         }
     }
+}
+
+/// Spike UI: share payloads of growing size, from the UI thread or a worker.
+#[component]
+fn ExportButtons() -> Element {
+    let mut status = use_signal(String::new);
+    rsx! {
+        div { class: "mt-4 flex flex-col gap-2",
+            for kb in [21usize, 76, 100, 300, 340, 500] {
+                button {
+                    class: "btn btn-outline",
+                    onclick: move |_| status.set(share(kb * 1000, false)),
+                    "Share {kb} KB"
+                }
+            }
+            button {
+                class: "btn btn-outline",
+                onclick: move |_| status.set(share(1000, true)),
+                "Share 1 KB from worker thread"
+            }
+            p { id: "status", "{status}" }
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn share(bytes: usize, worker: bool) -> String {
+    let text = export::sample_payload(bytes);
+    let run = move || export::android::JniExporter.share_text("gummiband export", &text);
+    let r = if worker {
+        std::thread::spawn(run).join().unwrap()
+    } else {
+        run()
+    };
+    format!("{bytes} bytes (worker={worker}): {r:?}")
+}
+
+#[cfg(not(target_os = "android"))]
+fn share(bytes: usize, _worker: bool) -> String {
+    format!("{bytes} bytes: share sheet only on Android")
 }
