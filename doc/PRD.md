@@ -212,6 +212,8 @@ One deep module, `Habits<P: Persistence>`, is the only thing the UI calls. `toda
 ### Storage
 **sqlx with bundled SQLite** (the user chose sqlx over the researched `rusqlite` + `rusqlite_migration`; see the risks). The database file lives in the app-private files directory (`getFilesDir()`), reached through a small `db_path()` function so tests use `:memory:` or a temp directory. Migrations are tested on the host.
 
+**Spike #13 outcome: sqlx kept, no fallback needed.** sqlx 0.9.1 (`runtime-tokio`, `sqlite`, `migrate`, `macros`; `migrate!` needs `macros`) with bundled SQLite 3.54.1 builds with `dx` 0.7.10 and NDK r30 for `aarch64` and `x86_64` Android, and runs on the arm64 emulator: the migration applies and a row is written and read back. Async runtime: no runtime of our own; Dioxus' `use_resource`/`spawn` already runs inside the tokio runtime of dioxus-desktop, so sqlx `runtime-tokio` works from components (host tests use `#[tokio::test]`). `db_path()` uses `robius-directories` `ProjectDirs::data_dir()`, which on Android is `getFilesDir()` (`/data/user/0/<app id>/files`); the pure `db_path_in(dir)` is host-tested. See `app/src/db.rs`, evidence in `doc/evidence/13-emulator.png`.
+
 ### Platform and tooling
 - **Dioxus and `dx` pinned to 0.7.10**, not the 0.8 alphas.
 - **mise** provisions Rust with the Android targets (`aarch64-linux-android`, `armv7-linux-androideabi`, `i686-linux-android`, `x86_64-linux-android`), `dx` (`cargo:dioxus-cli`), JDK 17 and the SDK command-line tools. SDK and NDK packages, the emulator image, the release keystore and the `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME` wiring are scripted or documented. Set `minSdk` explicitly in `Dioxus.toml` (the CLI's defaults disagree).
@@ -242,8 +244,8 @@ Nothing below blocks the spec, but each must be verified early in the build, bef
 |---|---|
 | `dx bundle` command, output path and signing config (`jks_file` etc.) | The docs show no Android bundle example; the generated Gradle file writes signing passwords in plain text. |
 | `dx` 0.7.10 with NDK r30 | The guide shows only r25. |
-| `getFilesDir()` from a `dx` app (JNI via `ndk-context`, then `robius-directories`) | There is no official API; the `dirs` crate does not support Android. |
-| **sqlx with bundled SQLite on `aarch64` and `x86_64` Android** | **Not covered by the research,** which recommended `rusqlite`. Check the async runtime inside a `dx` app, migrations, and the NDK build. If it fails, `rusqlite` + `rusqlite_migration` is the researched fallback. |
+| `getFilesDir()` from a `dx` app (JNI via `ndk-context`, then `robius-directories`) | **Verified (#13):** `robius-directories` returns `getFilesDir()` inside a `dx` app on the emulator; no hand-written JNI needed. |
+| sqlx with bundled SQLite on `aarch64` and `x86_64` Android | **Verified (#13), sqlx kept.** Builds for both ABIs; runs on the arm64 emulator with tokio from dioxus. The `rusqlite` fallback was not needed. Not tested on a physical device or on an x86_64 emulator image (only compiled). |
 | Intent size limit for the text export | Android intents are reported to fail around 1 MB. The prototype data gave about 63 bytes per entry (21 KB for 327 entries, 76 KB for 1,334), so the limit looks far away, but it is unverified. If it fails, upgrade to a real `.json` file through a `FileProvider`. |
 | `extern "Kotlin"` and `with_activity` in 0.7.10, and which thread may call `startActivity` | The research read `main`, not the pinned release. |
 | Tailwind and daisyUI build path | `dx` or the npm (aube) pipeline. |
