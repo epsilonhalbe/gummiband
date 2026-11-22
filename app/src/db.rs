@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use gummiband_core::{
-    Cadence, CheckIn, Direction, Habit, HabitId, HabitUpdate, Level, NewHabit, Period, Persistence,
-    Status, StatusChange, StorageError, Target, Tracker, Version, VersionId,
+    ArchiveError, Cadence, CheckIn, Direction, Habit, HabitId, HabitUpdate, Level, NewHabit,
+    Period, Persistence, Status, StatusChange, StorageError, Target, Tracker, Version, VersionId,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
@@ -396,19 +396,32 @@ impl Persistence for SqlitePersistence {
         &self,
         habit: HabitId,
         version: VersionId,
-    ) -> Result<Habit, StorageError> {
-        let done = sqlx::query("UPDATE version SET archived = 1 WHERE id = ? AND habit_id = ?")
-            .bind(version.0)
-            .bind(habit.0)
-            .execute(&self.pool)
-            .await
-            .map_err(storage)?;
-        if done.rows_affected() == 0 {
-            return Err(StorageError("no such version".into()));
-        }
-        self.habit(habit)
+    ) -> Result<Result<Habit, ArchiveError>, StorageError> {
+        // One statement, so the guard and the update cannot be interleaved by
+        // a second Delete: the version is archived only if another active
+        // version of its level remains.
+        let done = sqlx::query(
+            "UPDATE version SET archived = 1 WHERE id = ?1 AND habit_id = ?2 AND EXISTS ( \
+               SELECT 1 FROM version o WHERE o.habit_id = version.habit_id \
+                 AND o.level = version.level AND o.archived = 0 AND o.id <> version.id)",
+        )
+        .bind(version.0)
+        .bind(habit.0)
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
+        let stored = self
+            .habit(habit)
             .await?
-            .ok_or_else(|| StorageError("habit vanished during archive".into()))
+            .ok_or_else(|| StorageError("habit vanished during archive".into()))?;
+        if done.rows_affected() == 1 {
+            return Ok(Ok(stored));
+        }
+        match stored.versions.iter().find(|v| v.id == version) {
+            None => Err(StorageError("no such version".into())),
+            Some(v) if v.archived => Ok(Ok(stored)),
+            Some(v) => Ok(Err(ArchiveError::LastActive(v.level))),
+        }
     }
 }
 
@@ -525,6 +538,45 @@ mod tests {
             .await
             .unwrap();
         assert!(id > 7);
+    }
+
+    /// The wizard spawns one task per Delete; two quick Deletes of the two
+    /// minis must leave exactly one active.
+    #[tokio::test]
+    async fn two_concurrent_archives_cannot_empty_a_level() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        let h = Habits::new(SqlitePersistence::new(open_memory().await.unwrap()));
+        let saved = h.save_habit(contract::draft("Read"), today).await.unwrap();
+        let mut edit = gummiband_core::HabitEdit::from_habit(&saved);
+        edit.versions.push(gummiband_core::VersionEdit {
+            id: None,
+            level: Level::Mini,
+            text: "one page".into(),
+        });
+        let habit = h.update_habit(edit, today).await.unwrap();
+        let minis: Vec<VersionId> = habit
+            .versions
+            .iter()
+            .filter(|v| v.level == Level::Mini)
+            .map(|v| v.id)
+            .collect();
+        let (a, b) = tokio::join!(
+            h.archive_version(habit.id, minis[0]),
+            h.archive_version(habit.id, minis[1])
+        );
+        assert_eq!(
+            [a.is_ok(), b.is_ok()].iter().filter(|ok| **ok).count(),
+            1,
+            "{a:?} / {b:?}"
+        );
+        let stored = h.window(Cadence::Daily, today).await.unwrap();
+        let active = stored[0]
+            .habit
+            .versions
+            .iter()
+            .filter(|v| v.level == Level::Mini && !v.archived)
+            .count();
+        assert_eq!(active, 1);
     }
 
     #[tokio::test]

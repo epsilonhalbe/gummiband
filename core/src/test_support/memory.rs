@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 
 use crate::{
-    Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, Persistence, Status,
-    StatusChange, StorageError, Version, VersionId,
+    ArchiveError, Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, Persistence,
+    Status, StatusChange, StorageError, Version, VersionId,
 };
 
 #[derive(Default)]
@@ -130,18 +130,30 @@ impl Persistence for MemoryPersistence {
         &self,
         habit: HabitId,
         version: VersionId,
-    ) -> Result<Habit, StorageError> {
+    ) -> Result<Result<Habit, ArchiveError>, StorageError> {
+        // One lock for the guard and the update: atomic.
         let mut habits = self.habits.lock().unwrap();
         let habit = habits
             .iter_mut()
             .find(|h| h.id == habit)
             .ok_or_else(|| StorageError("no such habit".into()))?;
-        habit
+        let level = habit
             .versions
-            .iter_mut()
+            .iter()
             .find(|v| v.id == version)
             .ok_or_else(|| StorageError("no such version".into()))?
-            .archived = true;
-        Ok(habit.clone())
+            .level;
+        let others = habit
+            .versions
+            .iter()
+            .filter(|o| o.level == level && !o.archived && o.id != version)
+            .count();
+        if others == 0 {
+            return Ok(Err(ArchiveError::LastActive(level)));
+        }
+        if let Some(v) = habit.versions.iter_mut().find(|v| v.id == version) {
+            v.archived = true;
+        }
+        Ok(Ok(habit.clone()))
     }
 }

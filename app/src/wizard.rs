@@ -126,9 +126,16 @@ pub fn HabitWizard(
     let locked = locked().unwrap_or(false);
     let mut errors = use_signal(Vec::<FormError>::new);
     let mut failure = use_signal(|| None::<String>);
+    // True while a save, delete or status change runs: the buttons wait, so a
+    // second tap cannot race the first.
+    let mut busy = use_signal(|| false);
 
     let save_store = store.clone();
     let save = move |_| {
+        if busy() {
+            return;
+        }
+        busy.set(true);
         let habits = save_store.0.clone();
         spawn(async move {
             let draft = TargetDraft {
@@ -188,6 +195,7 @@ pub fn HabitWizard(
                         .await
                 }
             };
+            busy.set(false);
             match result {
                 Ok(_) => on_close.call(true),
                 Err(Error::Validation(list)) => {
@@ -210,9 +218,15 @@ pub fn HabitWizard(
 
     let end_store = store.clone();
     let end = use_callback(move |(id, status): (HabitId, Status)| {
+        if busy() {
+            return;
+        }
+        busy.set(true);
         let habits = end_store.0.clone();
         spawn(async move {
-            match habits.set_status(id, status, today()).await {
+            let result = habits.set_status(id, status, today()).await;
+            busy.set(false);
+            match result {
                 Ok(_) => on_close.call(true),
                 Err(e) => failure.set(Some(e.to_string())),
             }
@@ -231,8 +245,14 @@ pub fn HabitWizard(
         let (Some(habit_id), habits) = (editing_id, archive_store.0.clone()) else {
             return;
         };
+        if busy() {
+            return;
+        }
+        busy.set(true);
         spawn(async move {
-            match habits.archive_version(habit_id, version).await {
+            let result = habits.archive_version(habit_id, version).await;
+            busy.set(false);
+            match result {
                 Ok(_) => {
                     versions.write().retain(|v| v.id != Some(version));
                     failure.set(None);
@@ -387,6 +407,7 @@ pub fn HabitWizard(
                                         button {
                                             class: "btn btn-error btn-outline",
                                             id: "delete-{i}",
+                                            disabled: busy(),
                                             onclick: move |_| delete.call(i),
                                             "Delete"
                                         }
@@ -413,12 +434,14 @@ pub fn HabitWizard(
                                     button {
                                         class: "btn btn-sm",
                                         id: "achieve",
+                                        disabled: busy(),
                                         onclick: move |_| end.call((id, Status::Achieved)),
                                         "Mark achieved"
                                     }
                                     button {
                                         class: "btn btn-sm btn-error btn-outline",
                                         id: "abandon",
+                                        disabled: busy(),
                                         onclick: move |_| end.call((id, Status::Abandoned)),
                                         "Abandon"
                                     }
@@ -437,7 +460,7 @@ pub fn HabitWizard(
                             button { class: "btn", onclick: move |_| step.set(previous(current)), "Back" }
                         }
                         if current == Step::Versions {
-                            button { class: "btn btn-primary", id: "save", onclick: save, "Save" }
+                            button { class: "btn btn-primary", id: "save", disabled: busy(), onclick: save, "Save" }
                         } else {
                             button { class: "btn btn-primary", onclick: move |_| step.set(next(current)), "Next" }
                         }

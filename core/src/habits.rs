@@ -417,15 +417,8 @@ impl<P: Persistence> Habits<P> {
         if v.archived {
             return Ok(habit);
         }
-        let others = habit
-            .versions
-            .iter()
-            .filter(|o| o.level == v.level && !o.archived && o.id != version)
-            .count();
-        if others == 0 {
-            return Err(ArchiveError::LastActive(v.level).into());
-        }
-        Ok(self.store.archive_version(habit.id, version).await?)
+        // The last-active guard runs inside the store, atomically with the update.
+        Ok(self.store.archive_version(habit.id, version).await??)
     }
 
     /// Set the status of a habit. It takes effect immediately: from the
