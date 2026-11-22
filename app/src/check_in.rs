@@ -103,15 +103,16 @@ pub fn CheckInPanel(
                             let habit = habit.clone();
                             move |_| {
                                 shown.set(Some(l));
-                                // Keep the saved version when the level is unchanged.
-                                let keep = cell.version.filter(|_| done_level == Some(l));
-                                let pick = keep.or_else(|| {
-                                    habit
-                                        .versions
-                                        .iter()
-                                        .find(|v| v.level == l && !v.archived)
-                                        .map(|v| v.id)
-                                });
+                                // Tapping the saved level changes nothing; its version
+                                // may be archived and could not be saved again.
+                                if done_level == Some(l) {
+                                    return;
+                                }
+                                let pick = habit
+                                    .versions
+                                    .iter()
+                                    .find(|v| v.level == l && !v.archived)
+                                    .map(|v| v.id);
                                 if let Some(v) = pick {
                                     save(l, v);
                                 }
@@ -123,11 +124,13 @@ pub fn CheckInPanel(
             }
             if let Some(l) = level {
                 div { class: "flex flex-wrap gap-2",
-                    for v in habit.versions.iter().filter(|v| v.level == l && !v.archived) {
+                    // An archived version shows only where it is already chosen.
+                    for v in habit.versions.iter().filter(|v| v.level == l && (!v.archived || cell.version == Some(v.id))) {
                         button {
                             key: "{v.id.0}",
                             id: "version-{v.id.0}",
-                            class: if cell.version == Some(v.id) { "btn btn-sm btn-secondary" } else { "btn btn-sm btn-outline" },
+                            disabled: v.archived,
+                            class: if v.archived { "btn btn-sm btn-secondary opacity-50" } else if cell.version == Some(v.id) { "btn btn-sm btn-secondary" } else { "btn btn-sm btn-outline" },
                             onclick: {
                                 let save = save.clone();
                                 let id = v.id;
