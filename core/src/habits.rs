@@ -118,12 +118,6 @@ impl<P: Persistence> Habits<P> {
     pub async fn save_habit(&self, draft: HabitDraft, today: NaiveDate) -> Result<Habit, Error> {
         let mut errors = Vec::new();
         let title = checked_title(&draft.title, &mut errors);
-        if draft.cadence != Cadence::Daily {
-            errors.push(FormError::new(
-                FormField::Cadence,
-                "Only daily habits are available yet.",
-            ));
-        }
         let versions: Vec<(Level, String)> = draft
             .versions
             .into_iter()
