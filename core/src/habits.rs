@@ -81,6 +81,8 @@ impl std::error::Error for Error {}
 pub struct Cell {
     pub period: Period,
     pub state: PeriodState,
+    /// The version the check-in used, when the period is done.
+    pub version: Option<VersionId>,
 }
 
 /// One habit with its 15 cells.
@@ -146,16 +148,18 @@ impl<P: Persistence> Habits<P> {
             .map(|habit| {
                 let cells = periods
                     .iter()
-                    .map(|&period| Cell {
-                        period,
-                        state: habit.state_with(
+                    .map(|&period| {
+                        let done = check_ins
+                            .iter()
+                            .find(|c| c.habit == habit.id && c.period == period);
+                        let state = habit.state_with(period, current, done.map(|c| c.level));
+                        Cell {
                             period,
-                            current,
-                            check_ins
-                                .iter()
-                                .find(|c| c.habit == habit.id && c.period == period)
-                                .map(|c| c.level),
-                        ),
+                            state,
+                            version: done
+                                .filter(|_| matches!(state, PeriodState::Done(_)))
+                                .map(|c| c.version),
+                        }
                     })
                     .collect();
                 HabitWindow { habit, cells }

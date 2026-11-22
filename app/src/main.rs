@@ -3,9 +3,10 @@ use std::rc::Rc;
 use chrono::{Datelike, NaiveDate, Weekday};
 use dioxus::prelude::*;
 use gummiband_core::{
-    Cadence, Cell, HabitDraft, HabitWindow, Habits, Level, PeriodState, WINDOW_PAST,
+    Cadence, Cell, HabitDraft, HabitWindow, Habits, Level, Period, PeriodState, WINDOW_PAST,
 };
 
+mod check_in;
 mod db;
 
 // Dead code on the host until slice #25 wires the exporter into the UI.
@@ -83,7 +84,12 @@ fn HabitsScreen(store: Store) -> Element {
             },
             Some(Ok(list)) => rsx! {
                 for w in list.iter() {
-                    HabitCard { key: "{w.habit.id.0}", window: w.clone() }
+                    HabitCard {
+                        key: "{w.habit.id.0}",
+                        store: store.clone(),
+                        window: w.clone(),
+                        on_change: move |_| refresh += 1,
+                    }
                 }
             },
         }
@@ -109,7 +115,8 @@ fn HabitsScreen(store: Store) -> Element {
 }
 
 #[component]
-fn HabitCard(window: HabitWindow) -> Element {
+fn HabitCard(store: Store, window: HabitWindow, on_change: EventHandler<()>) -> Element {
+    let mut selected = use_signal(|| None::<Period>);
     let strip_id = format!("strip-{}", window.habit.id.0);
     let centre_id = strip_id.clone();
     // Scroll today (the 8th of 15 cells) into the middle of the strip.
@@ -125,7 +132,21 @@ fn HabitCard(window: HabitWindow) -> Element {
                 h2 { class: "card-title", "{window.habit.title}" }
                 div { id: "{strip_id}", class: "flex gap-1 overflow-x-auto pb-1",
                     for (i , cell) in window.cells.iter().enumerate() {
-                        CellView { key: "{cell.period.key()}", cell: cell.clone(), is_today: i as i64 == WINDOW_PAST }
+                        CellView {
+                            key: "{cell.period.key()}",
+                            cell: cell.clone(),
+                            is_today: i as i64 == WINDOW_PAST,
+                            on_select: move |p: Period| selected.set(if selected() == Some(p) { None } else { Some(p) }),
+                        }
+                    }
+                }
+                if let Some(cell) = selected().and_then(|p| window.cells.iter().find(|c| c.period == p)) {
+                    check_in::CheckInPanel {
+                        store: store.clone(),
+                        habit: window.habit.clone(),
+                        cell: cell.clone(),
+                        on_change: move |_| on_change.call(()),
+                        on_close: move |_| selected.set(None),
                     }
                 }
             }
@@ -134,7 +155,7 @@ fn HabitCard(window: HabitWindow) -> Element {
 }
 
 #[component]
-fn CellView(cell: Cell, is_today: bool) -> Element {
+fn CellView(cell: Cell, is_today: bool, on_select: EventHandler<Period>) -> Element {
     let date = cell.period.start();
     let letter = day_letter(date.weekday());
     let day = date.day();
@@ -146,7 +167,9 @@ fn CellView(cell: Cell, is_today: bool) -> Element {
     };
     rsx! {
         div {
-            class: "flex w-11 shrink-0 flex-col items-center",
+            class: "flex w-11 shrink-0 cursor-pointer flex-col items-center",
+            id: "cell-{cell.period.key()}",
+            onclick: move |_| on_select.call(cell.period),
             "data-today": is_today.then_some("true"),
             span { class: "text-xs opacity-60", "{letter}" }
             span { class: "text-xs", "{day}" }
