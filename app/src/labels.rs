@@ -20,6 +20,21 @@ pub fn cell_labels(period: Period) -> (String, String) {
     }
 }
 
+/// The heading of the check-in panel: "Sun 22 Nov", "Week 47, from Mon 16 Nov",
+/// "November 2026".
+pub fn panel_title(period: Period) -> String {
+    let date = period.start();
+    match period.cadence() {
+        Cadence::Daily => date.format("%a %-d %b").to_string(),
+        Cadence::Weekly => format!(
+            "Week {}, from {}",
+            date.iso_week().week(),
+            date.format("%a %-d %b")
+        ),
+        Cadence::Monthly => date.format("%B %Y").to_string(),
+    }
+}
+
 fn day_letter(w: Weekday) -> &'static str {
     match w {
         Weekday::Mon => "M",
@@ -60,6 +75,19 @@ mod tests {
         assert_eq!(labels(Cadence::Weekly, 2026, 12, 31), pair("W53", "28 Dec"));
         // Monday 2024-12-30 starts ISO week 1 of 2025.
         assert_eq!(labels(Cadence::Weekly, 2025, 1, 1), pair("W01", "30 Dec"));
+    }
+
+    #[test]
+    fn panel_title_names_the_period() {
+        let t = |c, y, m, d| {
+            panel_title(Period::containing(
+                c,
+                NaiveDate::from_ymd_opt(y, m, d).unwrap(),
+            ))
+        };
+        assert_eq!(t(Cadence::Daily, 2026, 11, 22), "Sun 22 Nov");
+        assert_eq!(t(Cadence::Weekly, 2026, 11, 22), "Week 47, from Mon 16 Nov");
+        assert_eq!(t(Cadence::Monthly, 2026, 11, 22), "November 2026");
     }
 
     #[test]

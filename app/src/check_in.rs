@@ -87,7 +87,7 @@ pub fn CheckInPanel(
         }
     };
 
-    let date = cell.period.start().format("%a %-d %b");
+    let date = crate::labels::panel_title(cell.period);
 
     rsx! {
         div { class: "mt-2 flex flex-col gap-2 rounded border border-base-300 p-2", id: "check-in-panel",
