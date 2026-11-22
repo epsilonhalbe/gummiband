@@ -228,9 +228,17 @@ impl Habit {
         self.target_in(period).map(|t| t.hit(value))
     }
 
-    /// The latest status decided, which may only take effect next period.
+    /// The current status; a change is in force from its period on.
     pub fn status(&self) -> Status {
         self.history.last().map_or(Status::Active, |c| c.status)
+    }
+
+    /// The first period of the ongoing ended stretch, if the habit is ended.
+    pub fn ended_from(&self) -> Option<Period> {
+        self.history
+            .last()
+            .filter(|c| c.status.is_ended())
+            .map(|c| c.from)
     }
 
     /// Whether the habit is active in `period`; otherwise the period is a gap.

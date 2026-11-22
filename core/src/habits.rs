@@ -34,6 +34,8 @@ pub enum CheckInError {
     /// The habit was not active in the period: before it was created, or
     /// between an end and a reactivation.
     Gap,
+    /// The habit is achieved or abandoned from this period on.
+    Ended,
     /// The period is not within 7 periods of the current one.
     OutsideWindow,
     UnknownVersion,
@@ -77,6 +79,7 @@ impl std::fmt::Display for CheckInError {
             CheckInError::UnknownHabit => "That habit no longer exists.",
             CheckInError::Future => "You can't check in for the future.",
             CheckInError::Gap => "This habit wasn't active then.",
+            CheckInError::Ended => "This habit has ended: reactivate it to check in.",
             CheckInError::OutsideWindow => "That day is too far back to change.",
             CheckInError::UnknownVersion => "That version doesn't belong to this habit.",
             CheckInError::VersionLevelMismatch => "That version belongs to another level.",
@@ -385,10 +388,11 @@ impl<P: Persistence> Habits<P> {
         Ok(self.store.archive_version(habit.id, version).await?)
     }
 
-    /// Set the status of a habit. It takes effect from the next period; the
-    /// current one still accepts check-ins. Any status may follow any other,
-    /// so ended habits can be reactivated. Setting the status the habit
-    /// already has (or is about to have) changes nothing.
+    /// Set the status of a habit. It takes effect immediately: from the
+    /// current period on, an ended habit takes no check-ins, and a
+    /// reactivated one takes them again. The periods in between stay gaps.
+    /// Any status may follow any other. Setting the status the habit already
+    /// has changes nothing; changing it twice in one period keeps the last.
     pub async fn set_status(
         &self,
         habit: HabitId,
@@ -400,16 +404,22 @@ impl<P: Persistence> Habits<P> {
             .habit(habit)
             .await?
             .ok_or(CheckInError::UnknownHabit)?;
-        let next = Period::containing(habit.cadence, today).offset(1);
-        // A change decided earlier this period and not yet in force is replaced.
+        let current = Period::containing(habit.cadence, today);
+        // A change made earlier in this period is replaced (an undo leaves no
+        // gap); the creation entry always stays.
         let mut history: Vec<StatusChange> = habit
             .history
             .iter()
             .copied()
-            .filter(|c| c.from < next)
+            .enumerate()
+            .filter(|(i, c)| *i == 0 || c.from < current)
+            .map(|(_, c)| c)
             .collect();
         if history.last().map(|c| c.status) != Some(status) {
-            history.push(StatusChange { status, from: next });
+            history.push(StatusChange {
+                status,
+                from: current,
+            });
         }
         if history == habit.history {
             return Ok(habit);
@@ -638,7 +648,11 @@ impl<P: Persistence> Habits<P> {
             return Err(CheckInError::Future.into());
         }
         if !habit.is_active(period) {
-            return Err(CheckInError::Gap.into());
+            return Err(match habit.ended_from() {
+                Some(from) if period >= from => CheckInError::Ended,
+                _ => CheckInError::Gap,
+            }
+            .into());
         }
         Ok(habit)
     }
