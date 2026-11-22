@@ -10,6 +10,7 @@ use jni::{
 };
 use manganis::android::with_activity;
 
+#[derive(Default)]
 pub struct JniExporter;
 
 fn share(
