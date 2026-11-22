@@ -1,4 +1,6 @@
-use crate::{Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, StatusChange};
+use crate::{
+    Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, StatusChange, VersionId,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageError(pub String);
@@ -36,5 +38,11 @@ pub trait Persistence {
         &self,
         habit: HabitId,
         history: Vec<StatusChange>,
+    ) -> Result<Habit, StorageError>;
+    /// Mark a version of a habit archived. Returns the stored habit.
+    async fn archive_version(
+        &self,
+        habit: HabitId,
+        version: VersionId,
     ) -> Result<Habit, StorageError>;
 }

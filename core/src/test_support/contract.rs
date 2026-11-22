@@ -6,8 +6,8 @@ use std::future::Future;
 use chrono::NaiveDate;
 
 use crate::{
-    Cadence, CheckInError, Error, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitWindow,
-    Habits, Level, Period, PeriodState, Persistence, Status, Streak, VersionEdit,
+    ArchiveError, Cadence, CheckInError, Error, FormField, Habit, HabitDraft, HabitEdit, HabitId,
+    HabitWindow, Habits, Level, Period, PeriodState, Persistence, Status, Streak, VersionEdit,
 };
 
 fn day(d: u32) -> NaiveDate {
@@ -90,6 +90,116 @@ where
     backfill_into_a_gap_is_rejected_but_active_periods_still_work(Habits::new(fresh().await)).await;
     setting_the_same_status_changes_nothing(Habits::new(fresh().await)).await;
     unknown_habit_status_is_refused(Habits::new(fresh().await)).await;
+    archiving_hides_a_version_but_keeps_it_in_history(Habits::new(fresh().await)).await;
+    the_last_active_version_of_a_level_cannot_be_archived(Habits::new(fresh().await)).await;
+    archived_versions_are_rejected_for_new_and_backfilled_check_ins(Habits::new(fresh().await))
+        .await;
+    archiving_needs_a_known_habit_and_version(Habits::new(fresh().await)).await;
+}
+
+/// A habit with a second mini version; returns (habit, first mini, second mini).
+async fn with_two_minis<P: Persistence>(
+    h: &Habits<P>,
+) -> (Habit, crate::VersionId, crate::VersionId) {
+    let saved = h.save_habit(draft("Read"), day(18)).await.unwrap();
+    let mut edit = HabitEdit::from_habit(&saved);
+    edit.versions.push(VersionEdit {
+        id: None,
+        level: Level::Mini,
+        text: "one page".into(),
+    });
+    let updated = h.update_habit(edit).await.unwrap();
+    let first = version(&saved, Level::Mini);
+    let second = updated.versions.last().unwrap().id;
+    (updated, first, second)
+}
+
+async fn archiving_hides_a_version_but_keeps_it_in_history<P: Persistence>(h: Habits<P>) {
+    let (habit, first, second) = with_two_minis(&h).await;
+    h.check_in(habit.id, p(21), Level::Mini, first, day(22))
+        .await
+        .unwrap();
+    let archived = h.archive_version(habit.id, first).await.unwrap();
+    let find = |id| archived.versions.iter().find(|v| v.id == id).unwrap();
+    assert!(find(first).archived);
+    assert!(!find(second).archived);
+    assert_eq!(archived.versions.len(), 4);
+    // The edit form no longer offers it.
+    let edit = HabitEdit::from_habit(&archived);
+    assert!(edit.versions.iter().all(|v| v.id != Some(first)));
+    // The past check-in keeps pointing at it, with its text unchanged.
+    let window = h.window(Cadence::Daily, day(22)).await.unwrap();
+    assert_eq!(window[0].cells[6].version, Some(first));
+    assert_eq!(find(first).text, habit.versions[0].text);
+}
+
+async fn the_last_active_version_of_a_level_cannot_be_archived<P: Persistence>(h: Habits<P>) {
+    let (habit, first, second) = with_two_minis(&h).await;
+    let plus = version(&habit, Level::Plus);
+    // Per level: plus has one version even though mini has two.
+    assert_eq!(
+        h.archive_version(habit.id, plus).await.unwrap_err(),
+        Error::Archive(ArchiveError::LastActive(Level::Plus))
+    );
+    // Only active versions count: after one archive, the other is the last.
+    h.archive_version(habit.id, first).await.unwrap();
+    assert_eq!(
+        h.archive_version(habit.id, second).await.unwrap_err(),
+        Error::Archive(ArchiveError::LastActive(Level::Mini))
+    );
+    let stored = h.window(Cadence::Daily, day(22)).await.unwrap();
+    assert!(
+        stored[0]
+            .habit
+            .versions
+            .iter()
+            .filter(|v| !v.archived)
+            .count()
+            == 3
+    );
+}
+
+async fn archived_versions_are_rejected_for_new_and_backfilled_check_ins<P: Persistence>(
+    h: Habits<P>,
+) {
+    let (habit, first, second) = with_two_minis(&h).await;
+    h.check_in(habit.id, p(22), Level::Mini, first, day(22))
+        .await
+        .unwrap();
+    h.archive_version(habit.id, first).await.unwrap();
+    // The existing check-in stays.
+    assert_eq!(state_of(&h, 22, 7).await, PeriodState::Done(Level::Mini));
+    // Neither today, nor a backfill, nor a fresh period can choose it.
+    refused(
+        h.check_in(habit.id, p(22), Level::Mini, first, day(22))
+            .await,
+        CheckInError::VersionArchived,
+    );
+    refused(
+        h.check_in(habit.id, p(20), Level::Mini, first, day(22))
+            .await,
+        CheckInError::VersionArchived,
+    );
+    h.check_in(habit.id, p(20), Level::Mini, second, day(22))
+        .await
+        .unwrap();
+}
+
+async fn archiving_needs_a_known_habit_and_version<P: Persistence>(h: Habits<P>) {
+    let a = h.save_habit(draft("A"), day(22)).await.unwrap();
+    let b = h.save_habit(draft("B"), day(22)).await.unwrap();
+    assert_eq!(
+        h.archive_version(HabitId(999), version(&a, Level::Mini))
+            .await
+            .unwrap_err(),
+        Error::Archive(ArchiveError::UnknownHabit)
+    );
+    assert_eq!(
+        h.archive_version(a.id, version(&b, Level::Mini))
+            .await
+            .unwrap_err(),
+        Error::Archive(ArchiveError::UnknownVersion)
+    );
 }
 
 fn p(d: u32) -> Period {

@@ -326,6 +326,25 @@ impl Persistence for SqlitePersistence {
             .await?
             .ok_or_else(|| StorageError("habit vanished during status change".into()))
     }
+
+    async fn archive_version(
+        &self,
+        habit: HabitId,
+        version: VersionId,
+    ) -> Result<Habit, StorageError> {
+        let done = sqlx::query("UPDATE version SET archived = 1 WHERE id = ? AND habit_id = ?")
+            .bind(version.0)
+            .bind(habit.0)
+            .execute(&self.pool)
+            .await
+            .map_err(storage)?;
+        if done.rows_affected() == 0 {
+            return Err(StorageError("no such version".into()));
+        }
+        self.habit(habit)
+            .await?
+            .ok_or_else(|| StorageError("habit vanished during archive".into()))
+    }
 }
 
 #[cfg(test)]
