@@ -1,0 +1,293 @@
+//! The tracked-value line chart on the Overview: one card per tracked active
+//! habit, drawn inside the progress chart's scroll container so it shares the
+//! scale, the date axis and the pinned y-axis. Geometry comes from
+//! `gummiband_core::value_chart`; this only draws it.
+
+use chrono::NaiveDate;
+use dioxus::prelude::*;
+use gummiband_core::chart::{HIT_RADIUS, PX_PER_DAY, nearest};
+use gummiband_core::value_chart::{self, YScale};
+use gummiband_core::{HabitHistory, Level, PeriodState};
+
+use crate::labels::{target_text, value_text};
+use crate::marker::{Marker, MarkerKind};
+use crate::readout::{select, use_selection};
+
+/// Pinned y-axis width in px; the same as the progress cards'.
+const AXIS_W: i64 = 40;
+const PLOT_H: i64 = 150;
+/// Room above the highest value.
+const TOP: i64 = 14;
+/// Centre of the missed-period crosses; values stay clear of them.
+const BASE_Y: i64 = PLOT_H - 9;
+const DATA_BOTTOM: i64 = PLOT_H - 24;
+const MISSED_COLOR: &str = "#d33";
+const TARGET_COLOR: &str = "#1a7f4b";
+
+fn y_of(scale: &YScale, v: f64) -> f64 {
+    DATA_BOTTOM as f64 - scale.fraction(v) * (DATA_BOTTOM - TOP) as f64
+}
+
+fn x_of(x: i64) -> i64 {
+    x * PX_PER_DAY + PX_PER_DAY / 2
+}
+
+fn kind_of(state: PeriodState) -> MarkerKind {
+    match state {
+        PeriodState::Done(Level::Mini) => MarkerKind::Mini,
+        PeriodState::Done(Level::Plus) => MarkerKind::Plus,
+        PeriodState::Done(Level::Elite) => MarkerKind::Elite,
+        _ => MarkerKind::Missed,
+    }
+}
+
+/// "80" rather than "80.0", and no float noise from the tick arithmetic.
+fn num_text(v: f64) -> String {
+    format!("{}", (v * 1e6).round() / 1e6)
+}
+
+#[component]
+pub fn ValueCard(
+    history: HabitHistory,
+    color: &'static str,
+    start: NaiveDate,
+    today: NaiveDate,
+    days: i64,
+    tick_xs: Vec<i64>,
+) -> Element {
+    let habit = history.habit.clone();
+    let Some(tracker) = habit.tracker.clone() else {
+        return rsx! {};
+    };
+    let unit = tracker.unit.clone();
+    let mut selection = use_selection();
+    let selected = selection()
+        .filter(|s| s.habit == habit.id)
+        .map(|s| s.readout.period);
+
+    let dots = value_chart::value_dots(&history.points, start);
+    let steps = value_chart::target_steps(&habit.targets, start, today);
+    let scale = value_chart::y_scale(
+        dots.iter()
+            .filter_map(|d| d.value)
+            .chain(steps.iter().map(|s| s.value)),
+    );
+    let has_values = dots.iter().any(|d| d.value.is_some());
+    let latest = habit.targets.last().copied();
+
+    let header = rsx! {
+        div {
+            class: "sticky left-0 flex items-baseline justify-between gap-2 px-2 py-1",
+            style: "width: 100cqw;",
+            b { class: "truncate text-sm", style: "color: {color};",
+                "{tracker.name} ({unit}) "
+                span { class: "font-normal opacity-70", "{habit.title}" }
+            }
+            if let Some(t) = latest {
+                span {
+                    class: "text-xs whitespace-nowrap",
+                    style: "color: {TARGET_COLOR};",
+                    "target {target_text(&t, &unit).trim_end()}"
+                }
+            }
+        }
+    };
+
+    let (Some(scale), true) = (scale, has_values) else {
+        return rsx! {
+            div { class: "value-card bg-base-100 border-y border-base-300 mt-2 pb-1",
+                {header}
+                p {
+                    class: "sticky left-0 px-2 py-3 text-sm opacity-70",
+                    style: "width: 100cqw;",
+                    "No values in this range."
+                }
+            }
+        };
+    };
+
+    // Dot centres in plot pixels; misses sit on the baseline.
+    let centres: Vec<(i64, i64)> = dots
+        .iter()
+        .map(|d| match d.value {
+            Some(v) => (x_of(d.x), y_of(&scale, v).round() as i64),
+            None => (x_of(d.x), BASE_Y),
+        })
+        .collect();
+    let runs: Vec<String> = value_chart::runs(&history.points)
+        .into_iter()
+        .map(|run| {
+            run.iter()
+                .filter_map(|&i| dots.iter().position(|d| d.point == i))
+                .map(|k| format!("{},{}", centres[k].0, centres[k].1))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    let ticks = scale.ticks();
+    let mut tapped = {
+        let history = history.clone();
+        let dots = dots.clone();
+        let centres = centres.clone();
+        move |tap: (i64, i64)| match nearest(&centres, tap, HIT_RADIUS) {
+            Some(i) => select(
+                selection,
+                &history.habit,
+                color,
+                &history.points[dots[i].point],
+            ),
+            None => selection.set(None),
+        }
+    };
+    let plot_w = days * PX_PER_DAY;
+
+    rsx! {
+        div { class: "value-card bg-base-100 border-y border-base-300 mt-2 pb-1",
+            {header}
+            div { class: "flex",
+                div {
+                    class: "sticky left-0 z-10 bg-base-100 shrink-0 relative text-[10px]",
+                    style: "width: {AXIS_W}px; height: {PLOT_H}px;",
+                    for t in ticks.iter() {
+                        span {
+                            key: "{t}",
+                            class: "absolute opacity-70",
+                            style: "right: 6px; top: {y_of(&scale, *t).round()}px; margin-top: -0.6em;",
+                            "{num_text(*t)}"
+                        }
+                    }
+                }
+                div {
+                    class: "relative shrink-0",
+                    style: "width: {plot_w}px; height: {PLOT_H}px; color: {color};",
+                    svg {
+                        class: "absolute inset-0",
+                        width: "{plot_w}",
+                        height: "{PLOT_H}",
+                        for x in tick_xs.iter() {
+                            line {
+                                key: "{x}",
+                                x1: "{x_of(*x)}",
+                                x2: "{x_of(*x)}",
+                                y1: "0",
+                                y2: "{PLOT_H}",
+                                stroke: "currentColor",
+                                stroke_opacity: "0.15",
+                            }
+                        }
+                        for t in ticks.iter() {
+                            line {
+                                key: "{t}",
+                                x1: "0",
+                                x2: "{plot_w}",
+                                y1: "{y_of(&scale, *t)}",
+                                y2: "{y_of(&scale, *t)}",
+                                stroke: "currentColor",
+                                stroke_opacity: "0.15",
+                            }
+                        }
+                        line {
+                            x1: "0",
+                            x2: "{plot_w}",
+                            y1: "{DATA_BOTTOM + 8}",
+                            y2: "{DATA_BOTTOM + 8}",
+                            stroke: "currentColor",
+                            stroke_opacity: "0.3",
+                        }
+                        // The stepped target: flat pieces, vertical joins where it changes.
+                        for (i , s) in steps.iter().enumerate() {
+                            line {
+                                key: "t{i}",
+                                x1: "{x_of(s.from_x)}",
+                                x2: "{x_of(s.to_x)}",
+                                y1: "{y_of(&scale, s.value)}",
+                                y2: "{y_of(&scale, s.value)}",
+                                stroke: TARGET_COLOR,
+                                stroke_width: "2",
+                                stroke_dasharray: "5 3",
+                            }
+                            if i > 0 {
+                                line {
+                                    key: "j{i}",
+                                    x1: "{x_of(s.from_x)}",
+                                    x2: "{x_of(s.from_x)}",
+                                    y1: "{y_of(&scale, steps[i - 1].value)}",
+                                    y2: "{y_of(&scale, s.value)}",
+                                    stroke: TARGET_COLOR,
+                                    stroke_width: "2",
+                                    stroke_dasharray: "5 3",
+                                }
+                            }
+                            text {
+                                x: "{x_of(s.from_x) + 4}",
+                                y: "{y_of(&scale, s.value) - 4.0}",
+                                font_size: "10",
+                                fill: TARGET_COLOR,
+                                "{s.direction.symbol()} {num_text(s.value)} {unit}"
+                            }
+                        }
+                        for (i , points) in runs.iter().enumerate() {
+                            polyline {
+                                key: "r{i}",
+                                points: "{points}",
+                                fill: "none",
+                                stroke: "currentColor",
+                                stroke_width: "1.8",
+                                stroke_linejoin: "round",
+                            }
+                        }
+                        // Ring on values that hit the target in effect for their period.
+                        for (i , _) in dots.iter().enumerate().filter(|(_, d)| d.hit) {
+                            circle {
+                                key: "h{i}",
+                                cx: "{centres[i].0}",
+                                cy: "{centres[i].1}",
+                                r: "8",
+                                fill: "none",
+                                stroke: TARGET_COLOR,
+                                stroke_width: "1.5",
+                            }
+                        }
+                        // Ring on the tapped point.
+                        for (i , _) in dots.iter().enumerate().filter(|(_, d)| selected == Some(history.points[d.point].period)) {
+                            circle {
+                                key: "s{i}",
+                                cx: "{centres[i].0}",
+                                cy: "{centres[i].1}",
+                                r: "{HIT_RADIUS}",
+                                fill: "none",
+                                stroke: "currentColor",
+                                stroke_width: "2",
+                                stroke_opacity: "0.45",
+                            }
+                        }
+                    }
+                    for (i , d) in dots.iter().enumerate() {
+                        Marker {
+                            key: "m{i}",
+                            kind: kind_of(history.points[d.point].state),
+                            label: match d.value {
+                                Some(v) => format!("{} on day {}", value_text(v, &unit), d.x + 1),
+                                None => format!("missed on day {}", d.x + 1),
+                            },
+                            class: "absolute",
+                            style: format!(
+                                "left: {}px; top: {}px; margin: -0.5em 0 0 -0.5em; color: {};",
+                                centres[i].0,
+                                centres[i].1,
+                                if d.value.is_none() { MISSED_COLOR } else { color },
+                            ),
+                        }
+                    }
+                    div {
+                        class: "tap-layer absolute inset-0",
+                        onclick: move |e| {
+                            let c = e.element_coordinates();
+                            tapped((c.x.round() as i64, c.y.round() as i64));
+                        },
+                    }
+                }
+            }
+        }
+    }
+}

@@ -11,6 +11,7 @@ mod db;
 mod labels;
 mod marker;
 mod streak;
+mod value_chart;
 mod wizard;
 
 mod export;
