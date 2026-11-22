@@ -6,7 +6,7 @@ use dioxus::prelude::*;
 use gummiband_core::{
     Cadence, Direction, Error, FormError, Habit, HabitDraft, HabitEdit, HabitId, Level, Period,
     Status, Step, Target, TargetChange, TargetDraft, Tracker, VersionEdit, earliest_step,
-    target_in_effect,
+    latest_removable, target_in_effect,
 };
 
 use crate::labels::{target_since, target_text};
@@ -198,7 +198,7 @@ pub fn HabitWizard(
                     errors.set(list);
                 }
                 Err(other) => {
-                    if matches!(other, Error::Tracker(_)) {
+                    if matches!(other, Error::Tracker(_) | Error::Target(_)) {
                         step.set(Step::Cadence);
                     }
                     errors.set(Vec::new());
@@ -525,7 +525,7 @@ fn target_section(
                                 onclick: move |_| remove.set(false),
                                 "Undo"
                             }
-                        } else {
+                        } else if latest_removable(ladder, current) {
                             button {
                                 class: "btn btn-sm btn-error btn-outline",
                                 id: "target-remove",
@@ -535,6 +535,11 @@ fn target_section(
                                 },
                                 "Remove"
                             }
+                        }
+                    }
+                    if !remove() && !latest_removable(ladder, current) {
+                        p { class: "text-sm opacity-60", id: "target-locked",
+                            "This target started in an earlier period, so it can't be removed. Set a new one to change it from now on."
                         }
                     }
                     if !remove() {
