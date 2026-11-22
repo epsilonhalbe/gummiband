@@ -1,4 +1,4 @@
-use crate::{Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period};
+use crate::{Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, StatusChange};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageError(pub String);
@@ -31,4 +31,10 @@ pub trait Persistence {
     /// Apply a validated update: new text on existing versions (matched by id,
     /// so identity is kept) and new versions. Returns the stored habit.
     async fn update_habit(&self, update: HabitUpdate) -> Result<Habit, StorageError>;
+    /// Replace the whole status history of a habit. Returns the stored habit.
+    async fn set_status_history(
+        &self,
+        habit: HabitId,
+        history: Vec<StatusChange>,
+    ) -> Result<Habit, StorageError>;
 }

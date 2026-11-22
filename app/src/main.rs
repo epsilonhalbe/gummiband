@@ -3,7 +3,7 @@ use std::rc::Rc;
 use chrono::{Datelike, NaiveDate, Weekday};
 use dioxus::prelude::*;
 use gummiband_core::{
-    Cadence, Cell, Habit, HabitWindow, Habits, Level, Period, PeriodState, WINDOW_PAST,
+    Cadence, Cell, Habit, HabitWindow, Habits, Level, Period, PeriodState, Status, WINDOW_PAST,
 };
 
 mod check_in;
@@ -66,6 +66,14 @@ fn HabitsScreen(store: Store) -> Element {
     let mut creating = use_signal(|| false);
     let mut editing = use_signal(|| None::<Habit>);
     let mut refresh = use_signal(|| 0u32);
+    let ended = use_resource({
+        let store = store.clone();
+        move || {
+            refresh();
+            let habits = store.0.clone();
+            async move { habits.ended(Cadence::Daily).await }
+        }
+    });
     let windows = use_resource({
         let store = store.clone();
         move || {
@@ -98,6 +106,21 @@ fn HabitsScreen(store: Store) -> Element {
                 }
             },
         }
+        if let Some(Ok(list)) = &*ended.read() {
+            if !list.is_empty() {
+                details { id: "ended", class: "mt-6",
+                    summary { class: "cursor-pointer font-semibold", "Ended habits ({list.len()})" }
+                    for h in list.iter() {
+                        EndedRow {
+                            key: "{h.id.0}",
+                            store: store.clone(),
+                            habit: h.clone(),
+                            on_change: move |_| refresh += 1,
+                        }
+                    }
+                }
+            }
+        }
         if creating() || editing().is_some() {
             HabitWizard {
                 store: store.clone(),
@@ -116,6 +139,37 @@ fn HabitsScreen(store: Store) -> Element {
                 aria_label: "Create habit",
                 onclick: move |_| creating.set(true),
                 "+"
+            }
+        }
+    }
+}
+
+/// One line of the Ended habits list, with Reactivate.
+#[component]
+fn EndedRow(store: Store, habit: Habit, on_change: EventHandler<()>) -> Element {
+    let label = match habit.status() {
+        Status::Achieved => "Achieved",
+        _ => "Abandoned",
+    };
+    let id = habit.id;
+    rsx! {
+        div { class: "flex items-center justify-between py-2",
+            div {
+                span { class: "font-medium", "{habit.title}" }
+                span { class: "ml-2 text-sm opacity-60", "{label}" }
+            }
+            button {
+                class: "btn btn-sm",
+                aria_label: "Reactivate {habit.title}",
+                onclick: move |_| {
+                    let habits = store.0.clone();
+                    spawn(async move {
+                        if habits.set_status(id, Status::Active, today()).await.is_ok() {
+                            on_change.call(());
+                        }
+                    });
+                },
+                "Reactivate"
             }
         }
     }
