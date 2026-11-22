@@ -2,10 +2,12 @@
 //!
 //! The UI talks to [`Habits`] only. Storage hides behind [`Persistence`].
 
+pub mod chart;
 mod export;
 mod form;
 mod habit;
 mod habits;
+mod history;
 mod period;
 mod persistence;
 mod streak;
@@ -23,6 +25,7 @@ pub use habit::{
 pub use habits::{
     ArchiveError, Cell, CheckIn, CheckInError, Error, HabitWindow, Habits, TrackerError,
 };
+pub use history::{HabitHistory, HistoryPoint};
 pub use period::{Cadence, Period, WINDOW_FUTURE, WINDOW_PAST};
 pub use persistence::{Persistence, StorageError};
 pub use streak::{Streak, streak};

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use chrono::NaiveDate;
 
+use crate::history::{self, HabitHistory};
 use crate::streak::streak;
 use crate::{
     Cadence, Direction, FormError, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate,
@@ -482,6 +483,28 @@ impl<P: Persistence> Habits<P> {
         }
         habits.sort_by_key(|h| h.id.0);
         Ok(crate::export_json(today, app_version, &habits, &check_ins))
+    }
+
+    /// Every active habit (oldest first) with its done and missed periods from
+    /// creation to `today`, for the progress chart.
+    pub async fn history(&self, today: NaiveDate) -> Result<Vec<HabitHistory>, Error> {
+        let mut habits = Vec::new();
+        let mut check_ins = Vec::new();
+        for cadence in [Cadence::Daily, Cadence::Weekly, Cadence::Monthly] {
+            habits.extend(self.store.habits(cadence).await?);
+            check_ins.extend(self.store.check_ins(cadence).await?);
+        }
+        habits.sort_by_key(|h| h.id.0);
+        let done: HashMap<(HabitId, Period), &CheckIn> =
+            check_ins.iter().map(|c| ((c.habit, c.period), c)).collect();
+        Ok(habits
+            .into_iter()
+            .filter(|h| !h.status().is_ended())
+            .map(|habit| {
+                let pts = history::points(&habit, today, |p| done.get(&(habit.id, p)).copied());
+                history::history_of(habit, pts)
+            })
+            .collect())
     }
 
     /// The current streak of `habit` as of `today`, over its whole history.
