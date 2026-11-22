@@ -5,8 +5,8 @@ use chrono::NaiveDate;
 use crate::streak::streak;
 use crate::{
     Cadence, FormError, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate, Level,
-    NewHabit, Period, PeriodState, Persistence, StorageError, Streak, VersionId, WINDOW_FUTURE,
-    WINDOW_PAST,
+    NewHabit, Period, PeriodState, Persistence, Status, StatusChange, StorageError, Streak,
+    VersionId, WINDOW_FUTURE, WINDOW_PAST,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +26,8 @@ pub enum CheckInError {
     UnknownHabit,
     /// The period is after the current one.
     Future,
-    /// The period is before the habit was created.
+    /// The habit was not active in the period: before it was created, or
+    /// between an end and a reactivation.
     Gap,
     /// The period is not within 7 periods of the current one.
     OutsideWindow,
@@ -41,7 +42,7 @@ impl std::fmt::Display for CheckInError {
         f.write_str(match self {
             CheckInError::UnknownHabit => "That habit no longer exists.",
             CheckInError::Future => "You can't check in for the future.",
-            CheckInError::Gap => "This habit didn't exist yet.",
+            CheckInError::Gap => "This habit wasn't active then.",
             CheckInError::OutsideWindow => "That day is too far back to change.",
             CheckInError::UnknownVersion => "That version doesn't belong to this habit.",
             CheckInError::VersionLevelMismatch => "That version belongs to another level.",
@@ -223,7 +224,50 @@ impl<P: Persistence> Habits<P> {
         Ok(self.store.update_habit(update).await?)
     }
 
-    /// Every habit of `cadence` with the 15-period rolling window around `today`.
+    /// Set the status of a habit. It takes effect from the next period; the
+    /// current one still accepts check-ins. Any status may follow any other,
+    /// so ended habits can be reactivated. Setting the status the habit
+    /// already has (or is about to have) changes nothing.
+    pub async fn set_status(
+        &self,
+        habit: HabitId,
+        status: Status,
+        today: NaiveDate,
+    ) -> Result<Habit, Error> {
+        let habit = self
+            .store
+            .habit(habit)
+            .await?
+            .ok_or(CheckInError::UnknownHabit)?;
+        let next = Period::containing(habit.cadence, today).offset(1);
+        // A change decided earlier this period and not yet in force is replaced.
+        let mut history: Vec<StatusChange> = habit
+            .history
+            .iter()
+            .copied()
+            .filter(|c| c.from < next)
+            .collect();
+        if history.last().map(|c| c.status) != Some(status) {
+            history.push(StatusChange { status, from: next });
+        }
+        if history == habit.history {
+            return Ok(habit);
+        }
+        Ok(self.store.set_status_history(habit.id, history).await?)
+    }
+
+    /// Habits of `cadence` that were achieved or abandoned, oldest first.
+    pub async fn ended(&self, cadence: Cadence) -> Result<Vec<Habit>, Error> {
+        Ok(self
+            .store
+            .habits(cadence)
+            .await?
+            .into_iter()
+            .filter(|h| h.status().is_ended())
+            .collect())
+    }
+
+    /// Every active habit of `cadence` with the 15-period rolling window around `today`.
     pub async fn window(
         &self,
         cadence: Cadence,
@@ -237,6 +281,7 @@ impl<P: Persistence> Habits<P> {
             .habits(cadence)
             .await?
             .into_iter()
+            .filter(|h| !h.status().is_ended())
             .map(|habit| {
                 let cells = periods
                     .iter()
@@ -345,7 +390,7 @@ impl<P: Persistence> Habits<P> {
         if period > current {
             return Err(CheckInError::Future.into());
         }
-        if period < habit.created {
+        if !habit.is_active(period) {
             return Err(CheckInError::Gap.into());
         }
         Ok(habit)
@@ -405,6 +450,13 @@ mod tests {
         }
         async fn update_habit(&self, u: HabitUpdate) -> Result<Habit, StorageError> {
             self.0.update_habit(u).await
+        }
+        async fn set_status_history(
+            &self,
+            h: HabitId,
+            history: Vec<StatusChange>,
+        ) -> Result<Habit, StorageError> {
+            self.0.set_status_history(h, history).await
         }
     }
 

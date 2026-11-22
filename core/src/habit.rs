@@ -130,6 +130,41 @@ pub struct NewHabit {
     pub versions: Vec<(Level, String)>,
 }
 
+/// Where a habit stands in its lifecycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Status {
+    Active,
+    Achieved,
+    Abandoned,
+}
+
+impl Status {
+    pub const ALL: [Status; 3] = [Status::Active, Status::Achieved, Status::Abandoned];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Active => "active",
+            Status::Achieved => "achieved",
+            Status::Abandoned => "abandoned",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Status> {
+        Status::ALL.into_iter().find(|v| v.as_str() == s)
+    }
+
+    pub fn is_ended(self) -> bool {
+        self != Status::Active
+    }
+}
+
+/// The habit has `status` from the period `from` on, until the next entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusChange {
+    pub status: Status,
+    pub from: Period,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Habit {
     pub id: HabitId,
@@ -141,6 +176,9 @@ pub struct Habit {
     /// The period the habit starts in; earlier periods are gaps.
     pub created: Period,
     pub versions: Vec<Version>,
+    /// Status entries, oldest first. The first is `Active` from `created`;
+    /// later ones are in force from their period on.
+    pub history: Vec<StatusChange>,
 }
 
 /// What a period looks like for one habit.
@@ -155,6 +193,22 @@ pub enum PeriodState {
 }
 
 impl Habit {
+    /// The latest status decided, which may only take effect next period.
+    pub fn status(&self) -> Status {
+        self.history.last().map_or(Status::Active, |c| c.status)
+    }
+
+    /// Whether the habit is active in `period`; otherwise the period is a gap.
+    pub fn is_active(&self, period: Period) -> bool {
+        period >= self.created
+            && self
+                .history
+                .iter()
+                .rev()
+                .find(|c| c.from <= period)
+                .is_none_or(|c| c.status == Status::Active)
+    }
+
     /// State of `period` given the `current` period. The check-in lookup joins
     /// here once check-ins exist.
     pub fn state(&self, period: Period, current: Period) -> PeriodState {
@@ -163,9 +217,10 @@ impl Habit {
 
     /// Like [`Habit::state`], given the level of the period's check-in, if any.
     pub fn state_with(&self, period: Period, current: Period, done: Option<Level>) -> PeriodState {
-        if let (Some(level), true) = (done, period >= self.created && period <= current) {
+        let active = self.is_active(period);
+        if let (Some(level), true) = (done, active && period <= current) {
             PeriodState::Done(level)
-        } else if period < self.created {
+        } else if !active {
             PeriodState::Gap
         } else if period > current {
             PeriodState::Future
