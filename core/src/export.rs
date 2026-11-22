@@ -308,6 +308,236 @@ mod tests {
         h
     }
 
+    fn plain(title: &str, cadence: Cadence) -> HabitDraft {
+        HabitDraft {
+            title: title.into(),
+            why: String::new(),
+            what: String::new(),
+            if_not: String::new(),
+            cadence,
+            tracker: None,
+            target: None,
+            versions: vec![
+                (Level::Mini, "a".into()),
+                (Level::Plus, "b".into()),
+                (Level::Elite, "c".into()),
+            ],
+        }
+    }
+
+    /// The `tracked` lines of the first habit, as `period level` pairs.
+    fn tracked_lines(json: &str) -> Vec<String> {
+        json.lines()
+            .filter(|l| l.contains("\"period\""))
+            .map(|l| l.trim().to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn periods_outside_activity_are_left_out_and_the_status_history_is_listed() {
+        let h = Habits::new(MemoryPersistence::default());
+        let habit = h
+            .save_habit(plain("Read", Cadence::Daily), d(11, 10))
+            .await
+            .unwrap();
+        h.set_status(habit.id, Status::Abandoned, d(11, 14))
+            .await
+            .unwrap();
+        h.set_status(habit.id, Status::Active, d(11, 18))
+            .await
+            .unwrap();
+        let json = h.export(d(11, 20), "0.1.0").await.unwrap();
+        // Active 10..=14 (all missed), gap 15..=18, active again from the
+        // 19th (missed); the 20th is current and not done, so absent.
+        let periods: Vec<String> = tracked_lines(&json)
+            .iter()
+            .map(|l| l[12..22].to_string())
+            .collect();
+        assert_eq!(
+            periods,
+            [
+                "2026-11-10",
+                "2026-11-11",
+                "2026-11-12",
+                "2026-11-13",
+                "2026-11-14",
+                "2026-11-19"
+            ]
+        );
+        assert!(json.contains(
+            "\"statusHistory\": [\n        {\"status\": \"active\", \"from\": \"2026-11-10\"},\n        \
+             {\"status\": \"abandoned\", \"from\": \"2026-11-15\"},\n        \
+             {\"status\": \"active\", \"from\": \"2026-11-19\"}\n      ]"
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_ended_habit_is_exported_and_stops_tracking_at_its_end() {
+        let h = Habits::new(MemoryPersistence::default());
+        let habit = h
+            .save_habit(plain("Read", Cadence::Daily), d(11, 10))
+            .await
+            .unwrap();
+        let mini = version(&habit, Level::Mini);
+        h.check_in(
+            habit.id,
+            Period::containing(Cadence::Daily, d(11, 11)),
+            Level::Mini,
+            mini,
+            d(11, 11),
+        )
+        .await
+        .unwrap();
+        h.set_status(habit.id, Status::Achieved, d(11, 12))
+            .await
+            .unwrap();
+        let json = h.export(d(11, 20), "0.1.0").await.unwrap();
+        assert!(json.contains("{\"status\": \"achieved\", \"from\": \"2026-11-13\"}"));
+        let lines = tracked_lines(&json);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[1].contains("\"level\": \"mini\""));
+        assert!(lines[2].contains("2026-11-12"));
+    }
+
+    #[tokio::test]
+    async fn a_tracker_without_a_target_omits_targets() {
+        let h = Habits::new(MemoryPersistence::default());
+        h.save_habit(
+            HabitDraft {
+                tracker: Some(Tracker {
+                    name: "sleep".into(),
+                    unit: "h".into(),
+                }),
+                ..plain("Sleep", Cadence::Daily)
+            },
+            d(11, 20),
+        )
+        .await
+        .unwrap();
+        let json = h.export(d(11, 20), "0.1.0").await.unwrap();
+        assert!(json.contains("\"tracker\": {\"name\": \"sleep\", \"unit\": \"h\"},"));
+        assert!(!json.contains("targets"));
+    }
+
+    #[tokio::test]
+    async fn a_habit_without_a_tracker_has_no_tracker_field() {
+        let h = Habits::new(MemoryPersistence::default());
+        h.save_habit(plain("Read", Cadence::Daily), d(11, 20))
+            .await
+            .unwrap();
+        let json = h.export(d(11, 20), "0.1.0").await.unwrap();
+        assert!(!json.contains("tracker"));
+        assert!(json.contains("\"tracked\": []"));
+    }
+
+    #[tokio::test]
+    async fn a_weekly_habit_crosses_the_week_53_boundary() {
+        let h = Habits::new(MemoryPersistence::default());
+        let habit = h
+            .save_habit(plain("Run", Cadence::Weekly), d(12, 14))
+            .await
+            .unwrap();
+        let mini = version(&habit, Level::Mini);
+        h.check_in(
+            habit.id,
+            Period::containing(Cadence::Weekly, d(12, 21)),
+            Level::Mini,
+            mini,
+            d(12, 22),
+        )
+        .await
+        .unwrap();
+        let today = NaiveDate::from_ymd_opt(2027, 1, 5).unwrap();
+        let json = h.export(today, "0.1.0").await.unwrap();
+        let lines = tracked_lines(&json);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].contains("\"2026-W51\", \"level\": null"));
+        assert!(lines[1].contains("\"2026-W52\", \"level\": \"mini\""));
+        assert!(lines[2].contains("\"2026-W53\", \"level\": null"));
+        assert!(json.contains(
+            "\"statusHistory\": [\n        {\"status\": \"active\", \"from\": \"2026-W51\"}"
+        ));
+    }
+
+    #[tokio::test]
+    async fn habits_of_all_cadences_come_in_creation_order() {
+        let h = Habits::new(MemoryPersistence::default());
+        for (title, cadence) in [
+            ("m", Cadence::Monthly),
+            ("d", Cadence::Daily),
+            ("w", Cadence::Weekly),
+        ] {
+            h.save_habit(plain(title, cadence), d(11, 20))
+                .await
+                .unwrap();
+        }
+        let json = h.export(d(11, 20), "0.1.0").await.unwrap();
+        let titles: Vec<&str> = json
+            .lines()
+            .filter(|l| l.contains("\"title\""))
+            .map(str::trim)
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                "\"title\": \"m\",",
+                "\"title\": \"d\",",
+                "\"title\": \"w\","
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn text_is_escaped() {
+        let h = Habits::new(MemoryPersistence::default());
+        let mut draft = plain("Say \"hi\"\\\n", Cadence::Daily);
+        draft.why = "tab\there".into();
+        h.save_habit(draft, d(11, 20)).await.unwrap();
+        let json = h.export(d(11, 20), "0.1.0").await.unwrap();
+        assert!(
+            json.contains("\"title\": \"Say \\\"hi\\\"\\\\\","),
+            "{json}"
+        );
+        assert!(json.contains("\"why\": \"tab\\there\""));
+    }
+
+    #[test]
+    fn the_level_always_comes_from_the_version() {
+        let habit = Habit {
+            id: HabitId(1),
+            title: "t".into(),
+            why: String::new(),
+            what: String::new(),
+            if_not: String::new(),
+            cadence: Cadence::Daily,
+            created: Period::containing(Cadence::Daily, d(11, 20)),
+            tracker: None,
+            targets: vec![],
+            versions: vec![Version {
+                id: VersionId(7),
+                level: Level::Elite,
+                text: "x".into(),
+                archived: false,
+            }],
+            history: vec![StatusChange {
+                status: Status::Active,
+                from: Period::containing(Cadence::Daily, d(11, 20)),
+            }],
+        };
+        let stale = CheckIn {
+            habit: HabitId(1),
+            period: habit.created,
+            level: Level::Mini,
+            version: VersionId(7),
+            value: None,
+        };
+        let json = export_json(d(11, 20), "0.1.0", &[habit], &[stale]);
+        assert!(
+            json.contains("\"level\": \"elite\", \"version\": \"7\""),
+            "{json}"
+        );
+    }
+
     #[tokio::test]
     async fn a_weigh_in_habit_exports_exactly_the_documented_schema() {
         let h = weigh_in_story().await;
