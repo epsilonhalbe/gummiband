@@ -5,6 +5,7 @@ use dioxus::prelude::*;
 
 use crate::export::{PlatformExporter, share_export};
 use crate::progress::ProgressChart;
+use crate::readout::provide_selection;
 use crate::{Store, today};
 
 /// How many lines of the shared JSON to echo under the button.
@@ -13,6 +14,8 @@ const PREVIEW_LINES: usize = 6;
 #[component]
 pub fn OverviewScreen(store: Store) -> Element {
     let mut outcome = use_signal(|| None::<Result<Shared, String>>);
+    // The tap readout's selection, shared by every chart on this screen.
+    provide_selection();
     rsx! {
         section { id: "overview",
             ProgressChart { store: store.clone() }
