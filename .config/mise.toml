@@ -61,14 +61,14 @@ run = "emulator -avd gummiband -netdelay none -netspeed full"
 description = "Build and run the app on the running emulator/device"
 depends = ["css:build"]
 dir = "app"
-run = "dx serve --android"
+run = "\"$(mise where cargo:dioxus-cli)/bin/dx\" serve --android"
 
 [tasks."android:build"]
 description = "Build the app for Android without running it"
 depends = ["css:build"]
 dir = "app"
-run = "dx build --android"
+run = "\"$(mise where cargo:dioxus-cli)/bin/dx\" build --android"
 
 [tasks."android:doctor"]
 description = "Check the Android toolchain"
-run = "dx doctor"
+run = "\"$(mise where cargo:dioxus-cli)/bin/dx\" doctor"
