@@ -129,16 +129,19 @@ pub fn HabitWizard(
             let result = match editing_id {
                 Some(id) => {
                     habits
-                        .update_habit(HabitEdit {
-                            id,
-                            title: title(),
-                            why: why(),
-                            what: what(),
-                            if_not: if_not(),
-                            cadence: cadence(),
-                            tracker,
-                            versions: versions(),
-                        })
+                        .update_habit(
+                            HabitEdit {
+                                id,
+                                title: title(),
+                                why: why(),
+                                what: what(),
+                                if_not: if_not(),
+                                cadence: cadence(),
+                                tracker,
+                                versions: versions(),
+                            },
+                            today(),
+                        )
                         .await
                 }
                 None => {

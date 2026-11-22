@@ -6,9 +6,9 @@ use std::future::Future;
 use chrono::NaiveDate;
 
 use crate::{
-    ArchiveError, Cadence, CheckInError, Error, FormField, Habit, HabitDraft, HabitEdit, HabitId,
-    HabitWindow, Habits, Level, Period, PeriodState, Persistence, Status, Streak, Tracker,
-    TrackerError, VersionEdit,
+    ArchiveError, Cadence, Cell, CheckInError, Direction, Error, FormField, Habit, HabitDraft,
+    HabitEdit, HabitId, HabitWindow, Habits, Level, Period, PeriodState, Persistence, Status,
+    Streak, Target, TargetChange, TargetDraft, Tracker, TrackerError, VersionEdit,
 };
 
 fn day(d: u32) -> NaiveDate {
@@ -23,6 +23,7 @@ pub fn draft(title: &str) -> HabitDraft {
         if_not: String::new(),
         cadence: Cadence::Daily,
         tracker: None,
+        target: None,
         versions: vec![
             (Level::Mini, "1 page".into()),
             (Level::Plus, "10 pages".into()),
@@ -106,6 +107,15 @@ where
     a_tracker_with_values_cannot_be_removed(Habits::new(fresh().await)).await;
     a_tracker_needs_a_name_and_a_unit(Habits::new(fresh().await)).await;
     a_tracker_can_be_added_to_an_existing_habit(Habits::new(fresh().await)).await;
+    a_habit_can_start_with_a_target(Habits::new(fresh().await)).await;
+    a_target_needs_a_number_and_a_tracker(Habits::new(fresh().await)).await;
+    no_target_applies_before_the_first_step(Habits::new(fresh().await)).await;
+    a_new_target_starts_now_and_never_changes_the_past(Habits::new(fresh().await)).await;
+    a_value_logged_this_period_is_judged_against_the_new_target(Habits::new(fresh().await)).await;
+    setting_again_in_the_same_period_replaces_the_step(Habits::new(fresh().await)).await;
+    only_the_latest_step_can_be_removed(Habits::new(fresh().await)).await;
+    direction_is_per_step(Habits::new(fresh().await)).await;
+    a_backfilled_week_is_judged_against_its_own_target(Habits::new(fresh().await)).await;
 }
 
 fn tracked(title: &str) -> HabitDraft {
@@ -198,7 +208,12 @@ async fn the_unit_locks_with_the_first_value_but_the_name_stays_editable<P: Pers
     let mut edit = HabitEdit::from_habit(&habit);
     edit.tracker.as_mut().unwrap().unit = "lb".into();
     assert_eq!(
-        h.update_habit(edit).await.unwrap().tracker.unwrap().unit,
+        h.update_habit(edit, day(22))
+            .await
+            .unwrap()
+            .tracker
+            .unwrap()
+            .unit,
         "lb"
     );
     let v = version(&habit, Level::Mini);
@@ -212,7 +227,7 @@ async fn the_unit_locks_with_the_first_value_but_the_name_stays_editable<P: Pers
     let mut edit = HabitEdit::from_habit(&stored);
     edit.tracker.as_mut().unwrap().unit = "kg".into();
     assert_eq!(
-        h.update_habit(edit).await.unwrap_err(),
+        h.update_habit(edit, day(22)).await.unwrap_err(),
         Error::Tracker(TrackerError::UnitLocked)
     );
     // Rewriting the same unit (with padding) and renaming are fine.
@@ -221,7 +236,12 @@ async fn the_unit_locks_with_the_first_value_but_the_name_stays_editable<P: Pers
         name: " Body weight ".into(),
         unit: " lb ".into(),
     });
-    let t = h.update_habit(edit).await.unwrap().tracker.unwrap();
+    let t = h
+        .update_habit(edit, day(22))
+        .await
+        .unwrap()
+        .tracker
+        .unwrap();
     assert_eq!((t.name.as_str(), t.unit.as_str()), ("Body weight", "lb"));
     // Clearing the only value unlocks the unit again.
     h.clear(habit.id, p(22), day(22)).await.unwrap();
@@ -234,7 +254,7 @@ async fn a_tracker_with_values_cannot_be_removed<P: Persistence>(h: Habits<P>) {
     no_tracker.tracker = None;
     // Without values it can go.
     assert!(
-        h.update_habit(no_tracker.clone())
+        h.update_habit(no_tracker.clone(), day(22))
             .await
             .unwrap()
             .tracker
@@ -248,7 +268,7 @@ async fn a_tracker_with_values_cannot_be_removed<P: Persistence>(h: Habits<P>) {
     let mut no_tracker = HabitEdit::from_habit(&habit);
     no_tracker.tracker = None;
     assert_eq!(
-        h.update_habit(no_tracker).await.unwrap_err(),
+        h.update_habit(no_tracker, day(22)).await.unwrap_err(),
         Error::Tracker(TrackerError::HasValues)
     );
 }
@@ -277,7 +297,7 @@ async fn a_tracker_needs_a_name_and_a_unit<P: Persistence>(h: Habits<P>) {
     let mut edit = HabitEdit::from_habit(&habit);
     edit.tracker.as_mut().unwrap().name = "".into();
     assert_eq!(
-        fields(h.update_habit(edit).await.unwrap_err()),
+        fields(h.update_habit(edit, day(22)).await.unwrap_err()),
         [FormField::TrackerName]
     );
     assert!(h.window(Cadence::Daily, day(22)).await.unwrap()[0].habit == habit);
@@ -291,12 +311,305 @@ async fn a_tracker_can_be_added_to_an_existing_habit<P: Persistence>(h: Habits<P
         name: "Pages".into(),
         unit: "pages".into(),
     });
-    let habit = h.update_habit(edit).await.unwrap();
+    let habit = h.update_habit(edit, day(22)).await.unwrap();
     let v = version(&habit, Level::Mini);
     h.check_in_valued(habit.id, p(22), Level::Mini, v, Some(12.0), day(22))
         .await
         .unwrap();
     assert_eq!(value_at(&h, 22).await, Some(12.0));
+}
+
+fn at_most(value: f64) -> TargetDraft {
+    TargetDraft {
+        direction: Direction::AtMost,
+        value: Some(value),
+    }
+}
+
+fn at_least(value: f64) -> TargetDraft {
+    TargetDraft {
+        direction: Direction::AtLeast,
+        value: Some(value),
+    }
+}
+
+fn step(direction: Direction, value: f64, from: Period) -> Target {
+    Target {
+        direction,
+        value,
+        from,
+    }
+}
+
+/// A daily habit created on `day(created)` with an at-most target.
+async fn weigh_in<P: Persistence>(h: &Habits<P>, created: u32, target: f64) -> Habit {
+    let draft = HabitDraft {
+        target: Some(at_most(target)),
+        ..tracked("Weigh")
+    };
+    h.save_habit(draft, day(created)).await.unwrap()
+}
+
+async fn set_target<P: Persistence>(
+    h: &Habits<P>,
+    habit: HabitId,
+    change: TargetChange,
+    today: u32,
+) -> Result<Habit, Error> {
+    let current = h.window(Cadence::Daily, day(today)).await.unwrap();
+    let habit = current.iter().find(|w| w.habit.id == habit).unwrap();
+    let mut edit = HabitEdit::from_habit(&habit.habit);
+    edit.target = change;
+    h.update_habit(edit, day(today)).await
+}
+
+async fn weigh<P: Persistence>(h: &Habits<P>, habit: &Habit, d: u32, value: f64, today: u32) {
+    let v = version(habit, Level::Mini);
+    h.check_in_valued(habit.id, p(d), Level::Mini, v, Some(value), day(today))
+        .await
+        .unwrap();
+}
+
+/// The cell of the habit's day `d`, seen from `today`.
+async fn cell_at<P: Persistence>(h: &Habits<P>, habit: HabitId, d: u32, today: u32) -> Cell {
+    let w = h.window(Cadence::Daily, day(today)).await.unwrap();
+    let w = w.iter().find(|w| w.habit.id == habit).unwrap();
+    w.cells.iter().find(|c| c.period == p(d)).unwrap().clone()
+}
+
+async fn a_habit_can_start_with_a_target<P: Persistence>(h: Habits<P>) {
+    let habit = weigh_in(&h, 22, 80.0).await;
+    assert_eq!(habit.targets, [step(Direction::AtMost, 80.0, p(22))]);
+    let plain = h.save_habit(tracked("Plain"), day(22)).await.unwrap();
+    assert_eq!(plain.targets, []);
+}
+
+async fn a_target_needs_a_number_and_a_tracker<P: Persistence>(h: Habits<P>) {
+    for value in [None, Some(f64::NAN), Some(f64::INFINITY)] {
+        let draft = HabitDraft {
+            target: Some(TargetDraft {
+                direction: Direction::AtMost,
+                value,
+            }),
+            ..tracked("Weigh")
+        };
+        assert_eq!(
+            fields(h.save_habit(draft, day(22)).await.unwrap_err()),
+            [FormField::TargetValue]
+        );
+    }
+    let no_tracker = HabitDraft {
+        target: Some(at_most(80.0)),
+        ..draft("Read")
+    };
+    assert_eq!(
+        fields(h.save_habit(no_tracker, day(22)).await.unwrap_err()),
+        [FormField::TargetValue]
+    );
+    assert!(h.window(Cadence::Daily, day(22)).await.unwrap().is_empty());
+
+    let habit = weigh_in(&h, 22, 80.0).await;
+    let blank = TargetChange::Set(TargetDraft {
+        direction: Direction::AtLeast,
+        value: None,
+    });
+    assert_eq!(
+        fields(set_target(&h, habit.id, blank, 22).await.unwrap_err()),
+        [FormField::TargetValue]
+    );
+    let stored = h.window(Cadence::Daily, day(22)).await.unwrap();
+    assert_eq!(stored[0].habit.targets, habit.targets);
+}
+
+async fn no_target_applies_before_the_first_step<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(tracked("Weigh"), day(10)).await.unwrap();
+    weigh(&h, &habit, 20, 82.0, 22).await;
+    let c = cell_at(&h, habit.id, 20, 22).await;
+    assert_eq!((c.target, c.hit), (None, None));
+
+    // The first target can come later; it starts today and not before.
+    let habit = set_target(&h, habit.id, TargetChange::Set(at_most(80.0)), 22)
+        .await
+        .unwrap();
+    assert_eq!(habit.targets, [step(Direction::AtMost, 80.0, p(22))]);
+    weigh(&h, &habit, 21, 79.0, 22).await;
+    weigh(&h, &habit, 22, 79.0, 22).await;
+    let before = cell_at(&h, habit.id, 21, 22).await;
+    assert_eq!((before.target, before.hit), (None, None));
+    assert_eq!(
+        cell_at(&h, habit.id, 20, 22).await.hit,
+        None,
+        "a value from before the first step stays unjudged"
+    );
+    let today = cell_at(&h, habit.id, 22, 22).await;
+    assert_eq!(today.target, Some(step(Direction::AtMost, 80.0, p(22))));
+    assert_eq!(today.hit, Some(true));
+    // A done period without a value has no marker either.
+    let v = version(&habit, Level::Mini);
+    h.check_in(habit.id, p(22), Level::Mini, v, day(22))
+        .await
+        .unwrap();
+    assert_eq!(cell_at(&h, habit.id, 22, 22).await.hit, None);
+}
+
+async fn a_new_target_starts_now_and_never_changes_the_past<P: Persistence>(h: Habits<P>) {
+    let habit = weigh_in(&h, 10, 100.0).await;
+    weigh(&h, &habit, 14, 95.0, 15).await;
+    let old = cell_at(&h, habit.id, 14, 15).await;
+    assert_eq!(old.hit, Some(true));
+
+    let habit = set_target(&h, habit.id, TargetChange::Set(at_most(90.0)), 15)
+        .await
+        .unwrap();
+    assert_eq!(
+        habit.targets,
+        [
+            step(Direction::AtMost, 100.0, p(10)),
+            step(Direction::AtMost, 90.0, p(15)),
+        ]
+    );
+    assert_eq!(cell_at(&h, habit.id, 14, 15).await, old);
+    weigh(&h, &habit, 15, 95.0, 15).await;
+    let now = cell_at(&h, habit.id, 15, 15).await;
+    assert_eq!(now.target.map(|t| t.value), Some(90.0));
+    assert_eq!(now.hit, Some(false));
+}
+
+async fn a_value_logged_this_period_is_judged_against_the_new_target<P: Persistence>(h: Habits<P>) {
+    let habit = weigh_in(&h, 10, 100.0).await;
+    weigh(&h, &habit, 15, 95.0, 15).await;
+    assert_eq!(cell_at(&h, habit.id, 15, 15).await.hit, Some(true));
+    set_target(&h, habit.id, TargetChange::Set(at_most(90.0)), 15)
+        .await
+        .unwrap();
+    assert_eq!(cell_at(&h, habit.id, 15, 15).await.hit, Some(false));
+    set_target(&h, habit.id, TargetChange::Set(at_most(96.0)), 15)
+        .await
+        .unwrap();
+    assert_eq!(cell_at(&h, habit.id, 15, 15).await.hit, Some(true));
+}
+
+async fn setting_again_in_the_same_period_replaces_the_step<P: Persistence>(h: Habits<P>) {
+    let habit = weigh_in(&h, 22, 80.0).await;
+    // The step starting in the creation period is replaced, not stacked.
+    let habit = set_target(&h, habit.id, TargetChange::Set(at_least(85.0)), 22)
+        .await
+        .unwrap();
+    assert_eq!(habit.targets, [step(Direction::AtLeast, 85.0, p(22))]);
+
+    let habit = set_target(&h, habit.id, TargetChange::Set(at_most(70.0)), 23)
+        .await
+        .unwrap();
+    let habit = set_target(&h, habit.id, TargetChange::Set(at_most(75.0)), 23)
+        .await
+        .unwrap();
+    assert_eq!(
+        habit.targets,
+        [
+            step(Direction::AtLeast, 85.0, p(22)),
+            step(Direction::AtMost, 75.0, p(23)),
+        ]
+    );
+}
+
+async fn only_the_latest_step_can_be_removed<P: Persistence>(h: Habits<P>) {
+    let habit = weigh_in(&h, 10, 100.0).await;
+    set_target(&h, habit.id, TargetChange::Set(at_most(90.0)), 15)
+        .await
+        .unwrap();
+    set_target(&h, habit.id, TargetChange::Set(at_most(80.0)), 18)
+        .await
+        .unwrap();
+    // Removing drops only the latest step.
+    let habit = set_target(&h, habit.id, TargetChange::Remove, 18)
+        .await
+        .unwrap();
+    assert_eq!(
+        habit.targets,
+        [
+            step(Direction::AtMost, 100.0, p(10)),
+            step(Direction::AtMost, 90.0, p(15)),
+        ]
+    );
+    // Earlier steps are locked: setting in their period replaces the latest
+    // step, not them, so the ladder keeps its earlier steps.
+    let habit = set_target(&h, habit.id, TargetChange::Set(at_most(85.0)), 15)
+        .await
+        .unwrap();
+    assert_eq!(
+        habit.targets,
+        [
+            step(Direction::AtMost, 100.0, p(10)),
+            step(Direction::AtMost, 85.0, p(15)),
+        ]
+    );
+    let habit = set_target(&h, habit.id, TargetChange::Remove, 20)
+        .await
+        .unwrap();
+    let habit = set_target(&h, habit.id, TargetChange::Remove, 20)
+        .await
+        .unwrap();
+    assert_eq!(habit.targets, []);
+    weigh(&h, &habit, 20, 50.0, 20).await;
+    let c = cell_at(&h, habit.id, 20, 20).await;
+    assert_eq!((c.target, c.hit), (None, None));
+    assert!(
+        set_target(&h, habit.id, TargetChange::Remove, 20)
+            .await
+            .is_err()
+    );
+}
+
+async fn direction_is_per_step<P: Persistence>(h: Habits<P>) {
+    let draft = HabitDraft {
+        target: Some(at_least(85.0)),
+        ..tracked("Weigh")
+    };
+    let habit = h.save_habit(draft, day(10)).await.unwrap();
+    set_target(&h, habit.id, TargetChange::Set(at_most(80.0)), 15)
+        .await
+        .unwrap();
+    weigh(&h, &habit, 12, 86.0, 16).await;
+    weigh(&h, &habit, 13, 79.0, 16).await;
+    weigh(&h, &habit, 15, 86.0, 16).await;
+    weigh(&h, &habit, 16, 79.0, 16).await;
+    assert_eq!(cell_at(&h, habit.id, 12, 16).await.hit, Some(true));
+    assert_eq!(cell_at(&h, habit.id, 13, 16).await.hit, Some(false));
+    assert_eq!(cell_at(&h, habit.id, 15, 16).await.hit, Some(false));
+    assert_eq!(cell_at(&h, habit.id, 16, 16).await.hit, Some(true));
+}
+
+async fn a_backfilled_week_is_judged_against_its_own_target<P: Persistence>(h: Habits<P>) {
+    let weekly = |d: u32| Period::containing(Cadence::Weekly, day(d));
+    let draft = HabitDraft {
+        cadence: Cadence::Weekly,
+        target: Some(at_most(80.0)),
+        ..tracked("Weigh")
+    };
+    let habit = h.save_habit(draft, day(2)).await.unwrap();
+    let mut edit = HabitEdit::from_habit(&habit);
+    edit.target = TargetChange::Set(at_most(70.0));
+    h.update_habit(edit, day(16)).await.unwrap();
+    let v = version(&habit, Level::Mini);
+    // Backfill the old week W45 and log the current W47, both with 75 kg.
+    for d in [2, 16] {
+        h.check_in_valued(habit.id, weekly(d), Level::Mini, v, Some(75.0), day(16))
+            .await
+            .unwrap();
+    }
+    let window = h.window(Cadence::Weekly, day(16)).await.unwrap();
+    let cell = |d: u32| {
+        window[0]
+            .cells
+            .iter()
+            .find(|c| c.period == weekly(d))
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(cell(2).target.map(|t| t.value), Some(80.0));
+    assert_eq!(cell(2).hit, Some(true));
+    assert_eq!(cell(16).target.map(|t| t.value), Some(70.0));
+    assert_eq!(cell(16).hit, Some(false));
 }
 
 /// A habit with a second mini version; returns (habit, first mini, second mini).
@@ -310,7 +623,7 @@ async fn with_two_minis<P: Persistence>(
         level: Level::Mini,
         text: "one page".into(),
     });
-    let updated = h.update_habit(edit).await.unwrap();
+    let updated = h.update_habit(edit, day(22)).await.unwrap();
     let first = version(&saved, Level::Mini);
     let second = updated.versions.last().unwrap().id;
     (updated, first, second)
@@ -789,7 +1102,7 @@ async fn editing_text_keeps_version_ids<P: Persistence>(h: Habits<P>) {
     edit.title = " Read more ".into();
     edit.why = "focus".into();
     edit.versions[1].text = "20 pages".into();
-    let updated = h.update_habit(edit).await.unwrap();
+    let updated = h.update_habit(edit, day(22)).await.unwrap();
     assert_eq!(updated.title, "Read more");
     assert_eq!(updated.why, "focus");
     let ids = |hb: &crate::Habit| hb.versions.iter().map(|v| v.id).collect::<Vec<_>>();
@@ -814,7 +1127,7 @@ async fn editing_can_add_a_version_to_a_level<P: Persistence>(h: Habits<P>) {
         level: Level::Plus,
         text: "  ".into(),
     });
-    let updated = h.update_habit(edit).await.unwrap();
+    let updated = h.update_habit(edit, day(22)).await.unwrap();
     assert_eq!(updated.versions.len(), 4);
     let added = &updated.versions[3];
     assert_eq!(
@@ -831,7 +1144,7 @@ async fn invalid_edit_lists_every_error_and_changes_nothing<P: Persistence>(h: H
     edit.title = " ".into();
     edit.versions[0].text = " ".into();
     edit.versions[2].text = "".into();
-    let e = h.update_habit(edit).await.unwrap_err();
+    let e = h.update_habit(edit, day(22)).await.unwrap_err();
     assert_eq!(
         fields(e),
         [
@@ -849,7 +1162,7 @@ async fn cadence_of_an_existing_habit_cannot_change<P: Persistence>(h: Habits<P>
     let mut edit = HabitEdit::from_habit(&saved);
     edit.title = "Renamed".into();
     edit.cadence = Cadence::Weekly;
-    let e = h.update_habit(edit).await.unwrap_err();
+    let e = h.update_habit(edit, day(22)).await.unwrap_err();
     assert_eq!(fields(e), [FormField::Cadence]);
     let w = h.window(Cadence::Daily, day(22)).await.unwrap();
     assert_eq!(w[0].habit.title, "Read");
@@ -860,14 +1173,14 @@ async fn editing_an_unknown_habit_or_version_is_rejected<P: Persistence>(h: Habi
     let mut ghost = HabitEdit::from_habit(&saved);
     ghost.id = HabitId(999);
     assert!(matches!(
-        h.update_habit(ghost).await,
+        h.update_habit(ghost, day(22)).await,
         Err(Error::Invalid(_))
     ));
     let other = h.save_habit(draft("Other"), day(22)).await.unwrap();
     let mut foreign = HabitEdit::from_habit(&saved);
     foreign.versions[0].id = Some(other.versions[0].id);
     assert!(matches!(
-        h.update_habit(foreign).await,
+        h.update_habit(foreign, day(22)).await,
         Err(Error::Invalid(_))
     ));
 }

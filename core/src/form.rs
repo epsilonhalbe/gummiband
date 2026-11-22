@@ -18,6 +18,7 @@ pub enum FormField {
     Cadence,
     TrackerName,
     TrackerUnit,
+    TargetValue,
     /// The versions of one level.
     Versions(Level),
 }
@@ -26,7 +27,10 @@ impl FormField {
     pub fn step(self) -> Step {
         match self {
             FormField::Title => Step::Basics,
-            FormField::Cadence | FormField::TrackerName | FormField::TrackerUnit => Step::Cadence,
+            FormField::Cadence
+            | FormField::TrackerName
+            | FormField::TrackerUnit
+            | FormField::TargetValue => Step::Cadence,
             FormField::Versions(_) => Step::Versions,
         }
     }
