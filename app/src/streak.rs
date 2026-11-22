@@ -2,9 +2,22 @@
 //! tolerated miss.
 
 use dioxus::prelude::*;
-use gummiband_core::{Cell, HabitId};
+use gummiband_core::{Cell, HabitId, Streak};
 
 use crate::{Store, today};
+
+/// The badge for an already known streak.
+#[component]
+pub fn StreakView(streak: Streak) -> Element {
+    let (class, text) = if streak.at_risk {
+        ("badge badge-warning", format!("{} at risk", streak.count))
+    } else {
+        ("badge badge-ghost", streak.count.to_string())
+    };
+    rsx! {
+        span { class: "{class}", aria_label: "Streak", "🔥 {text}" }
+    }
+}
 
 /// `cells` is not shown; it changes whenever a check-in does, which is when
 /// the streak must be read again.
@@ -18,16 +31,9 @@ pub fn StreakBadge(store: Store, habit: HabitId, cells: Vec<Cell>) -> Element {
         }
     }));
     match &*streak.read() {
-        Some(Ok(s)) => {
-            let (class, text) = if s.at_risk {
-                ("badge badge-warning", format!("{} at risk", s.count))
-            } else {
-                ("badge badge-ghost", s.count.to_string())
-            };
-            rsx! {
-                span { class: "{class}", aria_label: "Streak", "🔥 {text}" }
-            }
-        }
+        Some(Ok(s)) => rsx! {
+            StreakView { streak: *s }
+        },
         _ => rsx! {},
     }
 }
