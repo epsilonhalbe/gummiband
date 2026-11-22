@@ -4,8 +4,8 @@
 
 use dioxus::prelude::*;
 use gummiband_core::{
-    Cadence, Error, FormError, Habit, HabitDraft, HabitEdit, Level, Step, VersionEdit,
-    earliest_step,
+    Cadence, Error, FormError, Habit, HabitDraft, HabitEdit, HabitId, Level, Status, Step,
+    VersionEdit, earliest_step,
 };
 
 use crate::{Store, today};
@@ -88,8 +88,9 @@ pub fn HabitWizard(store: Store, habit: Option<Habit>, on_close: EventHandler<bo
     let mut errors = use_signal(Vec::<FormError>::new);
     let mut failure = use_signal(|| None::<String>);
 
+    let save_store = store.clone();
     let save = move |_| {
-        let habits = store.0.clone();
+        let habits = save_store.0.clone();
         spawn(async move {
             let result = match editing_id {
                 Some(id) => {
@@ -140,6 +141,17 @@ pub fn HabitWizard(store: Store, habit: Option<Habit>, on_close: EventHandler<bo
             }
         });
     };
+
+    let end_store = store.clone();
+    let end = use_callback(move |(id, status): (HabitId, Status)| {
+        let habits = end_store.0.clone();
+        spawn(async move {
+            match habits.set_status(id, status, today()).await {
+                Ok(_) => on_close.call(true),
+                Err(e) => failure.set(Some(e.to_string())),
+            }
+        });
+    });
 
     let current = step();
     rsx! {
@@ -252,6 +264,27 @@ pub fn HabitWizard(store: Store, habit: Option<Habit>, on_close: EventHandler<bo
                                             })
                                     },
                                     "Add {level_label(level)} version"
+                                }
+                            }
+                        }
+                        if let Some(id) = editing_id {
+                            div { class: "flex flex-col gap-2 border-t border-base-300 pt-3",
+                                div { class: "flex gap-2",
+                                    button {
+                                        class: "btn btn-sm",
+                                        id: "achieve",
+                                        onclick: move |_| end.call((id, Status::Achieved)),
+                                        "Mark achieved"
+                                    }
+                                    button {
+                                        class: "btn btn-sm btn-error btn-outline",
+                                        id: "abandon",
+                                        onclick: move |_| end.call((id, Status::Abandoned)),
+                                        "Abandon"
+                                    }
+                                }
+                                p { class: "text-sm opacity-60",
+                                    "Takes effect next period; today still accepts check-ins. You can reactivate it later from Ended habits."
                                 }
                             }
                         }
