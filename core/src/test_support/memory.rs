@@ -1,10 +1,14 @@
 use std::sync::Mutex;
 
-use crate::{Cadence, Habit, HabitId, NewHabit, Persistence, StorageError, Version, VersionId};
+use crate::{
+    Cadence, CheckIn, Habit, HabitId, NewHabit, Period, Persistence, StorageError, Version,
+    VersionId,
+};
 
 #[derive(Default)]
 pub struct MemoryPersistence {
     habits: Mutex<Vec<Habit>>,
+    check_ins: Mutex<Vec<CheckIn>>,
 }
 
 impl Persistence for MemoryPersistence {
@@ -38,6 +42,33 @@ impl Persistence for MemoryPersistence {
         Ok(habits
             .iter()
             .filter(|h| h.cadence == cadence)
+            .cloned()
+            .collect())
+    }
+
+    async fn habit(&self, id: HabitId) -> Result<Option<Habit>, StorageError> {
+        let habits = self.habits.lock().unwrap();
+        Ok(habits.iter().find(|h| h.id == id).cloned())
+    }
+
+    async fn set_check_in(&self, check_in: CheckIn) -> Result<(), StorageError> {
+        let mut all = self.check_ins.lock().unwrap();
+        all.retain(|c| !(c.habit == check_in.habit && c.period == check_in.period));
+        all.push(check_in);
+        Ok(())
+    }
+
+    async fn clear_check_in(&self, habit: HabitId, period: Period) -> Result<(), StorageError> {
+        let mut all = self.check_ins.lock().unwrap();
+        all.retain(|c| !(c.habit == habit && c.period == period));
+        Ok(())
+    }
+
+    async fn check_ins(&self, cadence: Cadence) -> Result<Vec<CheckIn>, StorageError> {
+        let all = self.check_ins.lock().unwrap();
+        Ok(all
+            .iter()
+            .filter(|c| c.period.cadence() == cadence)
             .cloned()
             .collect())
     }

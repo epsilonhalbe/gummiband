@@ -11,6 +11,6 @@ mod persistence;
 pub mod test_support;
 
 pub use habit::{Habit, HabitDraft, HabitId, Level, NewHabit, PeriodState, Version, VersionId};
-pub use habits::{Cell, Error, HabitWindow, Habits};
+pub use habits::{Cell, CheckIn, CheckInError, Error, HabitWindow, Habits};
 pub use period::{Cadence, Period, WINDOW_FUTURE, WINDOW_PAST};
 pub use persistence::{Persistence, StorageError};

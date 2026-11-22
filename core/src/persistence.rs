@@ -1,4 +1,4 @@
-use crate::{Cadence, Habit, NewHabit};
+use crate::{Cadence, CheckIn, Habit, HabitId, NewHabit, Period};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageError(pub String);
@@ -20,4 +20,12 @@ pub trait Persistence {
     async fn insert_habit(&self, habit: NewHabit) -> Result<Habit, StorageError>;
     /// All habits of a cadence, oldest first.
     async fn habits(&self, cadence: Cadence) -> Result<Vec<Habit>, StorageError>;
+    /// One habit by id.
+    async fn habit(&self, id: HabitId) -> Result<Option<Habit>, StorageError>;
+    /// Store a check-in, replacing any existing one for its habit and period.
+    async fn set_check_in(&self, check_in: CheckIn) -> Result<(), StorageError>;
+    /// Remove the check-in of a habit and period, if there is one.
+    async fn clear_check_in(&self, habit: HabitId, period: Period) -> Result<(), StorageError>;
+    /// Every check-in of every habit of a cadence.
+    async fn check_ins(&self, cadence: Cadence) -> Result<Vec<CheckIn>, StorageError>;
 }
