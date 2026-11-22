@@ -68,7 +68,7 @@ pub fn ProgressChart(store: Store) -> Element {
                 .min();
             let start = range().start(today, earliest);
             let n = chart::days(start, today);
-            let width = AXIS_W + n * PX_PER_DAY + 8;
+            let width = AXIS_W + n * PX_PER_DAY + 24;
             let ticks = chart::axis_ticks(start, today);
             rsx! {
                 div {
@@ -76,7 +76,7 @@ pub fn ProgressChart(store: Store) -> Element {
                     div {
                         class: "sticky top-0 z-20 bg-base-200",
                         div { class: "sticky left-0", style: "width: 100cqw;",
-                            div { class: "flex items-center gap-2 py-1",
+                            div { class: "flex items-center gap-2 px-1 py-1",
                                 for r in Range::ALL {
                                     button {
                                         key: "{r.label()}",
