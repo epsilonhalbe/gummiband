@@ -1,10 +1,10 @@
 {
-  "name": "skeletor-assets",
+  "name": "gummiband-assets",
   "private": true,
-  "description": "Build-time only: compiles Tailwind + daisyUI into assets/app.css. Nothing here ships to the browser.",
+  "description": "Build-time only: compiles Tailwind + daisyUI into app/assets/app.css. Nothing here ships to the browser.",
   "scripts": {
-    "build": "tailwindcss -i input.css -o assets/app.css --minify",
-    "watch": "tailwindcss -i input.css -o assets/app.css --watch"
+    "build": "tailwindcss -i input.css -o app/assets/app.css --minify",
+    "watch": "tailwindcss -i input.css -o app/assets/app.css --watch"
   },
   "devDependencies": {
     "@tailwindcss/cli": "4.1.18",
