@@ -9,6 +9,8 @@ hk = "2.8"
 pkl = "0.32"
 typos = "1.51.1"
 gitleaks = "8.30.1"
+age = "1.3.2"
+sops = "3.13.3"
 
 # The SDK lives where the `android` CLI (brew cask `android-cli`) puts it
 # (`android info sdk`); the NDK comes from the brew cask `android-ndk`.
@@ -76,3 +78,24 @@ run = "\"$(mise where cargo:dioxus-cli)/bin/dx\" build --android"
 [tasks."android:doctor"]
 description = "Check the Android toolchain"
 run = "\"$(mise where cargo:dioxus-cli)/bin/dx\" doctor"
+
+[tasks."secrets:age-key"]
+description = "Create the age key (~/.config/mise/age.txt) if missing and set it as recipient in .sops.yaml"
+run = "scripts/secrets.sh age-key"
+
+[tasks."secrets:init"]
+description = "Create the encrypted .secrets.yaml from .secrets.example"
+run = "scripts/secrets.sh init"
+
+[tasks."secrets:edit"]
+description = "Edit .secrets.yaml (sops decrypts into $EDITOR and re-encrypts)"
+run = "scripts/secrets.sh edit"
+
+[tasks."release:keystore"]
+description = "Interactive keytool wrapper: create the release keystore, print base64 for .secrets.yaml"
+run = "scripts/keystore.sh"
+
+[tasks."release:build"]
+description = "Signed release APK in dist/ (secrets from .secrets.yaml, temp keystore removed afterwards)"
+depends = ["css:build"]
+run = "scripts/release.sh"
