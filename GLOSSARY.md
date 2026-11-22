@@ -26,8 +26,8 @@
 
 **At risk**: A streak that has absorbed one tolerated miss, so one more miss resets it. It clears at the next done period.
 
-**Active / Achieved / Abandoned**: The status of a habit. Achieved and abandoned habits leave the tracking view but stay in history and export. Both can be reactivated. A change of status takes effect from the next period; the period in which it happens still accepts check-ins. A habit is never deleted.
+**Active / Achieved / Abandoned**: The status of a habit. Achieved and abandoned habits leave the tracking view but stay in history and export. Both can be reactivated. A change of status takes effect immediately, from the current period on: an ended habit takes no check-ins in the current period, and a reactivated one takes them again at once. A habit is never deleted.
 
-**Inactive gap**: A period during which a habit was not active: before the period it was created in, or after it was achieved or abandoned until reactivated. It counts as neither done nor missed.
+**Inactive gap**: A period during which a habit was not active: before the period it was created in, or from the period it was achieved or abandoned in up to, not including, the period it was reactivated in. It counts as neither done nor missed.
 
 **Backfill**: Setting, changing or clearing a check-in for a past period inside the rolling window.

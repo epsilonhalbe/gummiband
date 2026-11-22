@@ -86,7 +86,8 @@ The glossary is the source. In short: a **habit** has a **cadence**, **versions*
 ### Habit lifecycle
 - A habit starts in the period it is created in. Earlier periods are gaps and cannot be backfilled.
 - The status is active, achieved or abandoned. Achieved and abandoned habits leave the tracking view and the overview but stay in history and in the export. Both can be reactivated.
-- A status change takes effect from the **next** period; the current period still accepts check-ins.
+- A status change takes effect **immediately**, from the current period on. Once a habit is achieved or abandoned, the current period no longer accepts check-ins (nor clears): the facade refuses with a distinct `Ended` error and the card is hidden. The period the habit was ended in, and every one after it, is a gap, and the streak skips gaps. A check-in already stored for the ending period is kept in storage and the export but no longer counts. (Superseded the earlier rule "takes effect next period; the current period still accepts check-ins", ticket #6.)
+- **Reactivation** also takes effect immediately: the habit is checkable in the current period, and the periods between the end and the reactivation stay gaps. Ending and reactivating within the same period cancel out and leave no gap. In the status history `{status, from}`, `from` is the first period the status applies to.
 - **There is no hard delete in v1.**
 - The cadence is locked after creation. The tracker's unit is locked once any value has been recorded. Title, why, what, if-not, the tracker's name, versions and targets stay editable within the rules below.
 
@@ -102,7 +103,7 @@ The glossary is the source. In short: a **habit** has a **cadence**, **versions*
 - A target marks whether a value hit it; **it never decides the level.**
 - A new target starts in the **current period** and never applies to earlier ones, so past hit markers never change. At most one step starts in any period: setting a new target when the latest step already starts this period replaces it.
 - A value already logged this period is judged against the new target.
-- **Only the latest step can be changed or removed.** Earlier steps are locked once a later one exists. Removing the last step leaves the tracker without a target.
+- **Only the latest step can be changed or removed.** Earlier steps are locked once a later one exists. Removing the last step leaves the tracker without a target. **The latest step can be removed only while it starts in the current period**: removing an older one would change how past values are judged, so past hit markers never change. The wizard hides Remove for an older step and says why.
 - Direction is per step (e.g. "at least 85 kg" while bulking, then "at most 80 kg" while cutting).
 - A habit created with a target gets its first step in its creation period; a tracker may also gain its first target later.
 
@@ -129,7 +130,7 @@ Tapping a future period or a gap rejects with a short message. Backfill is the s
 ### 4.2 Habit form (3-step wizard)
 1. **Basics:** title, why, what, if not.
 2. **Cadence and tracker:** cadence (locked on existing habits), an optional tracker with name, unit (locked once values exist) and targets.
-3. **Versions:** mini, plus and elite lists with add and Delete (which archives). Existing habits also get **Mark achieved** and **Abandon** here, with a note that they take effect next period.
+3. **Versions:** mini, plus and elite lists with add and Delete (which archives). Existing habits also get **Mark achieved** and **Abandon** here, with a note that they take effect immediately: today no longer accepts check-ins.
 
 **Targets in step 2.** A new tracker offers a first target (direction and value). For a tracker that already has targets the step shows the target in effect (e.g. "≤ 80 kg since W40"), a **Set a new target…** button that opens direction and value fields, a **Remove** for the latest step only, and a **History (n)** row that expands the earlier steps read-only, marked locked.
 

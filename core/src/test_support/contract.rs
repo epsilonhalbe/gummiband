@@ -83,8 +83,12 @@ where
     streak_tolerates_one_miss_and_resets_on_two(Habits::new(fresh().await)).await;
     streaks_belong_to_their_habit(Habits::new(fresh().await)).await;
     streak_of_an_unknown_habit_is_refused(Habits::new(fresh().await)).await;
-    ending_takes_effect_next_period_and_current_still_accepts_check_ins(Habits::new(fresh().await))
-        .await;
+    ending_takes_effect_immediately_and_the_current_period_refuses_check_ins(Habits::new(
+        fresh().await,
+    ))
+    .await;
+    reactivating_makes_the_habit_checkable_in_the_current_period(Habits::new(fresh().await)).await;
+    ending_in_the_creation_period_keeps_the_creation_entry(Habits::new(fresh().await)).await;
     ended_habits_leave_the_window_and_join_the_ended_list(Habits::new(fresh().await)).await;
     reactivation_is_allowed_from_either_end_and_leaves_a_gap(Habits::new(fresh().await)).await;
     reactivating_in_the_same_period_leaves_no_gap(Habits::new(fresh().await)).await;
@@ -1266,7 +1270,9 @@ async fn streak_of_an_unknown_habit_is_refused<P: Persistence>(h: Habits<P>) {
     );
 }
 
-async fn ending_takes_effect_next_period_and_current_still_accepts_check_ins<P: Persistence>(
+async fn ending_takes_effect_immediately_and_the_current_period_refuses_check_ins<
+    P: Persistence,
+>(
     h: Habits<P>,
 ) {
     let habit = h.save_habit(draft("Read"), day(20)).await.unwrap();
@@ -1275,14 +1281,26 @@ async fn ending_takes_effect_next_period_and_current_still_accepts_check_ins<P: 
         .await
         .unwrap();
     assert_eq!(ended.status(), Status::Abandoned);
-    // Today still accepts check-ins; tomorrow is a gap.
-    check_in_days(&h, &habit, &[22]).await;
+    // Today is already closed, with a distinct error; so is every later day.
     let v = version(&habit, Level::Mini);
     refused(
-        h.check_in(habit.id, p(23), Level::Mini, v, day(23)).await,
-        CheckInError::Gap,
+        h.check_in(habit.id, p(22), Level::Mini, v, day(22)).await,
+        CheckInError::Ended,
     );
-    // The history keeps {status, from} entries, the first being creation.
+    refused(
+        h.check_in_valued(habit.id, p(22), Level::Mini, v, None, day(22))
+            .await,
+        CheckInError::Ended,
+    );
+    refused(h.clear(habit.id, p(22), day(22)).await, CheckInError::Ended);
+    refused(
+        h.check_in(habit.id, p(23), Level::Mini, v, day(23)).await,
+        CheckInError::Ended,
+    );
+    // Periods before the end stay editable.
+    check_in_days(&h, &habit, &[21]).await;
+    // The history keeps {status, from} entries, the first being creation;
+    // `from` is the first period the status applies to.
     let history = &ended.history;
     assert_eq!(history.len(), 2);
     assert_eq!(
@@ -1291,8 +1309,59 @@ async fn ending_takes_effect_next_period_and_current_still_accepts_check_ins<P: 
     );
     assert_eq!(
         (history[1].status, history[1].from),
-        (Status::Abandoned, p(23))
+        (Status::Abandoned, p(22))
     );
+}
+
+async fn ending_in_the_creation_period_keeps_the_creation_entry<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(draft("Read"), day(20)).await.unwrap();
+    let ended = h
+        .set_status(habit.id, Status::Abandoned, day(20))
+        .await
+        .unwrap();
+    let got: Vec<_> = ended.history.iter().map(|c| (c.status, c.from)).collect();
+    assert_eq!(
+        got,
+        vec![(Status::Active, p(20)), (Status::Abandoned, p(20))]
+    );
+    // Undoing in the same period restores the plain history.
+    let back = h
+        .set_status(habit.id, Status::Active, day(20))
+        .await
+        .unwrap();
+    assert_eq!(back.history.len(), 1);
+}
+
+async fn reactivating_makes_the_habit_checkable_in_the_current_period<P: Persistence>(
+    h: Habits<P>,
+) {
+    let habit = h.save_habit(draft("Read"), day(20)).await.unwrap();
+    let v = version(&habit, Level::Mini);
+    h.set_status(habit.id, Status::Abandoned, day(22))
+        .await
+        .unwrap();
+    // Later, on day 25: the days 22 to 24 stay a gap, today is usable.
+    let back = h
+        .set_status(habit.id, Status::Active, day(25))
+        .await
+        .unwrap();
+    assert_eq!(
+        (back.history[2].status, back.history[2].from),
+        (Status::Active, p(25))
+    );
+    h.check_in(habit.id, p(25), Level::Mini, v, day(25))
+        .await
+        .unwrap();
+    refused(
+        h.check_in(habit.id, p(24), Level::Mini, v, day(25)).await,
+        CheckInError::Gap,
+    );
+    let w = h.window(Cadence::Daily, day(25)).await.unwrap();
+    // Days 18 to 32: 22 to 24 are gaps, 25 done.
+    assert_eq!(w[0].cells[7].state, PeriodState::Done(Level::Mini));
+    assert_eq!(w[0].cells[6].state, PeriodState::Gap);
+    assert_eq!(w[0].cells[4].state, PeriodState::Gap);
+    assert_eq!(w[0].cells[3].state, PeriodState::Missed);
 }
 
 async fn ended_habits_leave_the_window_and_join_the_ended_list<P: Persistence>(h: Habits<P>) {
@@ -1336,14 +1405,14 @@ async fn reactivation_is_allowed_from_either_end_and_leaves_a_gap<P: Persistence
     h.set_status(habit.id, Status::Active, day(10))
         .await
         .unwrap();
-    // Active until 5, gap 6 to 10, active again from 11.
+    // Active until 4, gap 5 to 9, active again from 10.
     let w = h.window(Cadence::Daily, day(12)).await.unwrap();
     let got: Vec<_> = w[0].cells[5..=9].iter().map(|c| c.state).collect();
-    // Cells are days 10 to 14: day 10 gap, day 11 and 12 active.
+    // Cells are days 10 to 14: 10 and 11 missed, 12 current.
     assert_eq!(
         got,
         vec![
-            PeriodState::Gap,
+            PeriodState::Missed,
             PeriodState::Missed,
             PeriodState::Pending,
             PeriodState::Future,
@@ -1373,20 +1442,20 @@ async fn reactivating_in_the_same_period_leaves_no_gap<P: Persistence>(h: Habits
 
 async fn streak_skips_the_gap_between_end_and_reactivation<P: Persistence>(h: Habits<P>) {
     let habit = h.save_habit(draft("Read"), day(1)).await.unwrap();
-    check_in_days(&h, &habit, &[1, 2, 3]).await;
+    check_in_days(&h, &habit, &[1, 2]).await;
     h.set_status(habit.id, Status::Abandoned, day(3))
         .await
         .unwrap();
-    // Days 4 to 9 are a gap; reactivated on day 9, active from day 10.
+    // Days 3 to 8 are a gap; reactivated on day 9, which is active again.
     h.set_status(habit.id, Status::Active, day(9))
         .await
         .unwrap();
-    check_in_days(&h, &habit, &[10, 11]).await;
-    let s = h.streak(habit.id, day(12)).await.unwrap();
+    check_in_days(&h, &habit, &[9, 10]).await;
+    let s = h.streak(habit.id, day(11)).await.unwrap();
     assert_eq!(
         s,
         Streak {
-            count: 5,
+            count: 4,
             at_risk: false
         }
     );
@@ -1395,12 +1464,12 @@ async fn streak_skips_the_gap_between_end_and_reactivation<P: Persistence>(h: Ha
 async fn misses_either_side_of_a_gap_are_consecutive<P: Persistence>(h: Habits<P>) {
     let habit = h.save_habit(draft("Read"), day(1)).await.unwrap();
     check_in_days(&h, &habit, &[1, 2]).await;
-    // Day 3 is missed; ended on day 3 (gap from 4), reactivated on day 5
-    // (active from 6). Day 6 missed, day 7 pending.
-    h.set_status(habit.id, Status::Achieved, day(3))
+    // Day 3 is missed; ended on day 4 (gap 4 and 5), reactivated on day 6.
+    // Day 6 missed, day 7 pending.
+    h.set_status(habit.id, Status::Achieved, day(4))
         .await
         .unwrap();
-    h.set_status(habit.id, Status::Active, day(5))
+    h.set_status(habit.id, Status::Active, day(6))
         .await
         .unwrap();
     let s = h.streak(habit.id, day(7)).await.unwrap();
@@ -1428,15 +1497,15 @@ async fn backfill_into_a_gap_is_rejected_but_active_periods_still_work<P: Persis
     h.set_status(habit.id, Status::Active, day(15))
         .await
         .unwrap();
-    // Active 10 to 12, gap 13 to 15, active from 16. Today is day 17.
-    for gap in [13, 14, 15] {
+    // Active 10 to 11, gap 12 to 14, active from 15. Today is day 17.
+    for gap in [12, 13, 14] {
         refused(
             h.check_in(habit.id, p(gap), Level::Mini, v, day(17)).await,
             CheckInError::Gap,
         );
         refused(h.clear(habit.id, p(gap), day(17)).await, CheckInError::Gap);
     }
-    for open in [11, 12, 16, 17] {
+    for open in [11, 15, 16, 17] {
         h.check_in(habit.id, p(open), Level::Mini, v, day(17))
             .await
             .unwrap();

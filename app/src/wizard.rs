@@ -424,7 +424,7 @@ pub fn HabitWizard(
                                     }
                                 }
                                 p { class: "text-sm opacity-60",
-                                    "Takes effect next period; today still accepts check-ins. You can reactivate it later from Ended habits."
+                                    "Takes effect immediately: today no longer accepts check-ins. You can reactivate it later from Ended habits."
                                 }
                             }
                         }

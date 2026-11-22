@@ -333,8 +333,8 @@ mod tests {
             .await
             .unwrap();
         let json = h.export(d(11, 20), "0.1.0").await.unwrap();
-        // Active 10..=14 (all missed), gap 15..=18, active again from the
-        // 19th (missed); the 20th is current and not done, so absent.
+        // Active 10..=13 (all missed), gap 14..=17, active again from the
+        // 18th (missed); the 20th is current and not done, so absent.
         let periods: Vec<String> = tracked_lines(&json)
             .iter()
             .map(|l| l[12..22].to_string())
@@ -346,14 +346,14 @@ mod tests {
                 "2026-11-11",
                 "2026-11-12",
                 "2026-11-13",
-                "2026-11-14",
+                "2026-11-18",
                 "2026-11-19"
             ]
         );
         assert!(json.contains(
             "\"statusHistory\": [\n        {\"status\": \"active\", \"from\": \"2026-11-10\"},\n        \
-             {\"status\": \"abandoned\", \"from\": \"2026-11-15\"},\n        \
-             {\"status\": \"active\", \"from\": \"2026-11-19\"}\n      ]"
+             {\"status\": \"abandoned\", \"from\": \"2026-11-14\"},\n        \
+             {\"status\": \"active\", \"from\": \"2026-11-18\"}\n      ]"
         ));
     }
 
@@ -378,11 +378,10 @@ mod tests {
             .await
             .unwrap();
         let json = h.export(d(11, 20), "0.1.0").await.unwrap();
-        assert!(json.contains("{\"status\": \"achieved\", \"from\": \"2026-11-13\"}"));
+        assert!(json.contains("{\"status\": \"achieved\", \"from\": \"2026-11-12\"}"));
         let lines = tracked_lines(&json);
-        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines[1].contains("\"level\": \"mini\""));
-        assert!(lines[2].contains("2026-11-12"));
     }
 
     #[tokio::test]
