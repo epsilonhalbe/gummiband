@@ -111,6 +111,57 @@ pub fn target_steps(ladder: &[Target], start: NaiveDate, today: NaiveDate) -> Ve
         .collect()
 }
 
+/// The visible value range of a chart, widened to round tick values.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct YScale {
+    pub lo: f64,
+    pub hi: f64,
+    /// Distance between ticks: 1, 2 or 5 times a power of ten.
+    pub step: f64,
+}
+
+/// The scale for `values` (the values and targets in range): their min and
+/// max with 10% padding (at least 1 unit when they are all equal), rounded
+/// out to a tick step that gives about three intervals. `None` without values.
+pub fn y_scale(values: impl IntoIterator<Item = f64>) -> Option<YScale> {
+    let (min, max) = values
+        .into_iter()
+        .fold(None, |acc: Option<(f64, f64)>, v| {
+            Some(acc.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))))
+        })?;
+    let pad = if max > min { (max - min) * 0.1 } else { 1.0 };
+    let (lo, hi) = (min - pad, max + pad);
+    let step = nice_step((hi - lo) / 3.0);
+    Some(YScale {
+        lo: (lo / step).floor() * step,
+        hi: (hi / step).ceil() * step,
+        step,
+    })
+}
+
+/// The smallest 1, 2 or 5 times a power of ten that is at least `x`.
+fn nice_step(x: f64) -> f64 {
+    let base = 10f64.powf(x.log10().floor());
+    [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .map(|m| m * base)
+        .find(|s| *s >= x * (1.0 - 1e-9))
+        .unwrap_or(10.0 * base)
+}
+
+impl YScale {
+    /// Where `v` sits between the bottom (0.0) and the top (1.0).
+    pub fn fraction(&self, v: f64) -> f64 {
+        (v - self.lo) / (self.hi - self.lo)
+    }
+
+    /// Tick values from `lo` to `hi`, bottom first.
+    pub fn ticks(&self) -> Vec<f64> {
+        let n = ((self.hi - self.lo) / self.step).round() as usize;
+        (0..=n).map(|i| self.lo + i as f64 * self.step).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,5 +356,39 @@ mod tests {
     #[test]
     fn no_ladder_no_line() {
         assert!(target_steps(&[], d(1), d(10)).is_empty());
+    }
+
+    #[test]
+    fn the_scale_pads_the_values_and_rounds_out_to_ticks() {
+        let s = y_scale([78.0, 82.0, 80.0]).unwrap();
+        assert_eq!(s.ticks(), vec![76.0, 78.0, 80.0, 82.0, 84.0]);
+        assert_eq!((s.lo, s.hi), (76.0, 84.0));
+        // Min and max stay clear of the edges.
+        assert!(s.fraction(78.0) > 0.0 && s.fraction(82.0) < 1.0);
+    }
+
+    #[test]
+    fn a_wide_range_gets_a_coarser_step() {
+        let s = y_scale([70.0, 100.0]).unwrap();
+        assert_eq!(s.ticks(), vec![60.0, 80.0, 100.0, 120.0]);
+    }
+
+    #[test]
+    fn equal_values_still_get_a_range() {
+        let s = y_scale([80.0, 80.0]).unwrap();
+        assert!(s.lo < 80.0 && 80.0 < s.hi);
+        assert!((s.fraction(80.0) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn no_values_no_scale() {
+        assert_eq!(y_scale([]), None);
+    }
+
+    #[test]
+    fn small_fractional_values_get_fractional_ticks() {
+        let s = y_scale([0.2, 0.5]).unwrap();
+        assert!(s.lo <= 0.2 && s.hi >= 0.5);
+        assert!(s.step <= 0.2);
     }
 }
