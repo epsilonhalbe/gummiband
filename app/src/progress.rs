@@ -84,10 +84,12 @@ pub fn ProgressChart(store: Store) -> Element {
                                         "{r.label()}"
                                     }
                                 }
-                                // The tap readout (#27): one shared selection, see `readout`.
-                                div { id: "readout-slot", class: "min-h-6 min-w-0 flex-1 text-xs",
-                                    ReadoutView {}
-                                }
+                            }
+                            // The tap readout (#27): one shared selection, see `readout`.
+                            // Its own row with room for three lines, so the header does
+                            // not jump when a point is tapped.
+                            div { id: "readout-slot", class: "px-2 min-h-12 text-xs",
+                                ReadoutView {}
                             }
                         }
                         div { class: "flex",
