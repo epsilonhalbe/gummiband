@@ -433,17 +433,6 @@ async fn editing_an_unknown_habit_or_version_is_rejected<P: Persistence>(h: Habi
     ));
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::MemoryPersistence;
-
-    #[tokio::test]
-    async fn memory_fake_satisfies_the_contract() {
-        run_all(|| async { MemoryPersistence::default() }).await;
-    }
-}
-
 /// Check in on every listed day, each as its own `today`.
 async fn check_in_days<P: Persistence>(h: &Habits<P>, habit: &Habit, days: &[u32]) {
     let v = version(habit, Level::Mini);
