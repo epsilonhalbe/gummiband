@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use gummiband_core::{
-    Cadence, CheckIn, Habit, HabitId, HabitUpdate, Level, NewHabit, Period, Persistence,
-    StorageError, Version, VersionId,
+    Cadence, CheckIn, Habit, HabitId, HabitUpdate, Level, NewHabit, Period, Persistence, Status,
+    StatusChange, StorageError, Version, VersionId,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
@@ -115,6 +115,14 @@ impl Persistence for SqlitePersistence {
                 archived: false,
             });
         }
+        sqlx::query(
+            "INSERT INTO status_change (habit_id, status, from_period) VALUES (?, 'active', ?)",
+        )
+        .bind(habit_id)
+        .bind(new.created.key())
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
         tx.commit().await.map_err(storage)?;
         Ok(Habit {
             id: HabitId(habit_id),
@@ -125,6 +133,10 @@ impl Persistence for SqlitePersistence {
             cadence: new.cadence,
             created: new.created,
             versions,
+            history: vec![StatusChange {
+                status: Status::Active,
+                from: new.created,
+            }],
         })
     }
 
@@ -158,6 +170,23 @@ impl Persistence for SqlitePersistence {
                     archived: v.get::<i64, _>("archived") != 0,
                 });
             }
+            let history_rows = sqlx::query(
+                "SELECT status, from_period FROM status_change WHERE habit_id = ? ORDER BY id",
+            )
+            .bind(id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(storage)?;
+            let mut history = Vec::new();
+            for r in history_rows {
+                let status: String = r.get("status");
+                let from: String = r.get("from_period");
+                history.push(StatusChange {
+                    status: Status::parse(&status).ok_or_else(|| corrupt("status", &status))?,
+                    from: Period::from_key(cadence, &from)
+                        .ok_or_else(|| corrupt("period", &from))?,
+                });
+            }
             habits.push(Habit {
                 id: HabitId(id),
                 title: row.get("title"),
@@ -167,6 +196,7 @@ impl Persistence for SqlitePersistence {
                 cadence,
                 created,
                 versions,
+                history,
             });
         }
         Ok(habits)
@@ -267,6 +297,34 @@ impl Persistence for SqlitePersistence {
         self.habit(update.id)
             .await?
             .ok_or_else(|| StorageError("habit vanished during update".into()))
+    }
+
+    async fn set_status_history(
+        &self,
+        habit: HabitId,
+        history: Vec<StatusChange>,
+    ) -> Result<Habit, StorageError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        sqlx::query("DELETE FROM status_change WHERE habit_id = ?")
+            .bind(habit.0)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        for change in &history {
+            sqlx::query(
+                "INSERT INTO status_change (habit_id, status, from_period) VALUES (?, ?, ?)",
+            )
+            .bind(habit.0)
+            .bind(change.status.as_str())
+            .bind(change.from.key())
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        }
+        tx.commit().await.map_err(storage)?;
+        self.habit(habit)
+            .await?
+            .ok_or_else(|| StorageError("habit vanished during status change".into()))
     }
 }
 
