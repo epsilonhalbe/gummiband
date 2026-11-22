@@ -79,7 +79,7 @@ pub struct Habit {
 /// What a period looks like for one habit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeriodState {
-    /// A check-in at this level exists (check-ins arrive in a later slice).
+    /// A check-in at this level exists.
     Done(Level),
     Missed,
     Pending,
@@ -91,7 +91,14 @@ impl Habit {
     /// State of `period` given the `current` period. The check-in lookup joins
     /// here once check-ins exist.
     pub fn state(&self, period: Period, current: Period) -> PeriodState {
-        if period < self.created {
+        self.state_with(period, current, None)
+    }
+
+    /// Like [`Habit::state`], given the level of the period's check-in, if any.
+    pub fn state_with(&self, period: Period, current: Period, done: Option<Level>) -> PeriodState {
+        if let (Some(level), true) = (done, period >= self.created && period <= current) {
+            PeriodState::Done(level)
+        } else if period < self.created {
             PeriodState::Gap
         } else if period > current {
             PeriodState::Future
