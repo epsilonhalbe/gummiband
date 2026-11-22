@@ -1,6 +1,17 @@
 [application]
-# Explicit: dx's defaults disagree (28 in code, 24 in the template docs).
-android_min_sdk_version = 28
+# Use our own AndroidManifest.xml: dx 0.7.10's template cannot set
+# `<application>` attributes, and we need `android:allowBackup="false"`.
+# Keep it in step with dx's generated manifest when upgrading dx.
+android_manifest = "android/AndroidManifest.xml"
+
+[bundle]
+# Application id (Android package name). Do not change after the first release.
+identifier = "me.diceand.gummiband"
+
+[android]
+# Explicit: dx's defaults disagree. `[android] min_sdk` is what the generated
+# Gradle file reads (`[application] android_min_sdk_version` is ignored).
+min_sdk = 28
 
 [web.app]
 title = "gummiband"
