@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Build a signed release APK. Secrets come from the sops-encrypted
+# .secrets.yaml; the keystore is decrypted into a private temp dir that is
+# removed on exit. Passwords go to apksigner through environment variables,
+# never into dx's generated Gradle file or the repo tree.
+#
+# Why not dx's own signing (`[android.signing]` in Dioxus.toml)? dx 0.7.10
+# writes the passwords in plain text into the generated build.gradle.kts and
+# resolves jks_file relative to the target dir. So dx builds the unsigned
+# release APK and apksigner signs it afterwards.
+#
+# Overrides (for testing): SOPS_AGE_KEY_FILE, SECRETS_FILE, OUT_DIR.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+export SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-$HOME/.config/mise/age.txt}"
+secrets="${SECRETS_FILE:-$root/.secrets.yaml}"
+out_dir="${OUT_DIR:-$root/dist}"
+dx="$(mise where cargo:dioxus-cli)/bin/dx"
+gradle_dir="$root/target/dx/gummiband-app/release/android/app"
+
+[ -e "$secrets" ] || { echo "$secrets missing; see README, section Release" >&2; exit 1; }
+
+build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+chmod 700 "$tmp"
+
+get() { sops decrypt --extract "[\"$1\"]" "$secrets"; }
+KEYSTORE_PASSWORD="$(get KEYSTORE_PASSWORD)"
+KEY_ALIAS="$(get KEY_ALIAS)"
+KEY_PASSWORD="$(get KEY_PASSWORD)"
+export KEYSTORE_PASSWORD KEY_PASSWORD
+get KEYSTORE_BASE64 | base64 -d >"$tmp/release.jks"
+
+# 1. Rust + generated Android project (dx's own output here is a debug APK
+#    and is ignored), 2. unsigned release APK from that project.
+(cd "$root/app" && "$dx" bundle --android --release --package-types apk)
+"$gradle_dir/gradlew" -p "$gradle_dir" --no-daemon :app:assembleRelease
+
+# 3. align, 4. sign, 5. verify.
+unsigned="$gradle_dir/app/build/outputs/apk/release/app-release-unsigned.apk"
+"$build_tools/zipalign" -f -p 4 "$unsigned" "$tmp/aligned.apk"
+mkdir -p "$out_dir"
+signed="$out_dir/gummiband-release.apk"
+"$build_tools/apksigner" sign --ks "$tmp/release.jks" \
+  --ks-key-alias "$KEY_ALIAS" \
+  --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+  --out "$signed" "$tmp/aligned.apk"
+"$build_tools/apksigner" verify --print-certs "$signed"
+echo "signed release APK: $signed"
