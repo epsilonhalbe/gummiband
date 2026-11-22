@@ -4,7 +4,7 @@
 
 use dioxus::prelude::*;
 use gummiband_core::{
-    Cadence, Error, FormError, Habit, HabitDraft, HabitEdit, HabitId, Level, Status, Step,
+    Cadence, Error, FormError, Habit, HabitDraft, HabitEdit, HabitId, Level, Status, Step, Tracker,
     VersionEdit, earliest_step,
 };
 
@@ -90,6 +90,31 @@ pub fn HabitWizard(
             })
             .collect(),
     });
+    let mut tracker_on = use_signal(|| existing.as_ref().is_some_and(|e| e.tracker.is_some()));
+    let mut tracker_name = use_signal(|| {
+        existing
+            .as_ref()
+            .and_then(|e| e.tracker.as_ref())
+            .map_or(String::new(), |t| t.name.clone())
+    });
+    let mut tracker_unit = use_signal(|| {
+        existing
+            .as_ref()
+            .and_then(|e| e.tracker.as_ref())
+            .map_or(String::new(), |t| t.unit.clone())
+    });
+    // Once a value is recorded the unit (and the tracker itself) is fixed.
+    let lock_store = store.clone();
+    let locked = use_resource(move || {
+        let habits = lock_store.0.clone();
+        async move {
+            match editing_id {
+                Some(id) => habits.unit_locked(id).await.unwrap_or(false),
+                None => false,
+            }
+        }
+    });
+    let locked = locked().unwrap_or(false);
     let mut errors = use_signal(Vec::<FormError>::new);
     let mut failure = use_signal(|| None::<String>);
 
@@ -97,6 +122,10 @@ pub fn HabitWizard(
     let save = move |_| {
         let habits = save_store.0.clone();
         spawn(async move {
+            let tracker = tracker_on().then(|| Tracker {
+                name: tracker_name(),
+                unit: tracker_unit(),
+            });
             let result = match editing_id {
                 Some(id) => {
                     habits
@@ -107,6 +136,7 @@ pub fn HabitWizard(
                             what: what(),
                             if_not: if_not(),
                             cadence: cadence(),
+                            tracker,
                             versions: versions(),
                         })
                         .await
@@ -120,6 +150,7 @@ pub fn HabitWizard(
                                 what: what(),
                                 if_not: if_not(),
                                 cadence: cadence(),
+                                tracker,
                                 versions: versions()
                                     .into_iter()
                                     .map(|v| (v.level, v.text))
@@ -140,6 +171,9 @@ pub fn HabitWizard(
                     errors.set(list);
                 }
                 Err(other) => {
+                    if matches!(other, Error::Tracker(_)) {
+                        step.set(Step::Cadence);
+                    }
                     errors.set(Vec::new());
                     failure.set(Some(other.to_string()));
                 }
@@ -261,6 +295,41 @@ pub fn HabitWizard(
                             }
                         }
                         p { class: "text-sm opacity-60", "The cadence is chosen once, when the habit is created." }
+                        div { class: "flex flex-col gap-2 border-t border-base-300 pt-3",
+                            label { class: "flex items-center gap-2",
+                                input {
+                                    r#type: "checkbox",
+                                    class: "checkbox",
+                                    id: "tracker-on",
+                                    checked: tracker_on(),
+                                    disabled: locked,
+                                    onchange: move |e| tracker_on.set(e.checked()),
+                                }
+                                "Track a value (weight, pages, ...)"
+                            }
+                            if tracker_on() {
+                                input {
+                                    id: "tracker-name",
+                                    class: "input w-full",
+                                    placeholder: "Name, e.g. Weight",
+                                    value: "{tracker_name}",
+                                    oninput: move |e| tracker_name.set(e.value()),
+                                }
+                                input {
+                                    id: "tracker-unit",
+                                    class: "input w-full",
+                                    placeholder: "Unit, e.g. kg",
+                                    value: "{tracker_unit}",
+                                    disabled: locked,
+                                    oninput: move |e| tracker_unit.set(e.value()),
+                                }
+                            }
+                            if locked {
+                                p { id: "unit-locked", class: "text-sm opacity-60",
+                                    "The unit is locked because values are recorded. Clear those check-ins to change it. The name stays editable."
+                                }
+                            }
+                        }
                     },
                     Step::Versions => rsx! {
                         for level in Level::ALL {
