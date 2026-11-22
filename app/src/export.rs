@@ -56,9 +56,11 @@ impl Exporter for FakeExporter {
     }
 }
 
-/// Largest payload handed to the share sheet. The spike (PRD section 9) saw
-/// 100 KB work and 500 KB fail; the real limit is around 330 KB.
-const MAX_SHARE_BYTES: usize = 300_000;
+/// Largest payload handed to the share sheet. The spike (PRD section 9)
+/// verified 100 KB working and 500 KB failing; the ~330 KB ceiling is only
+/// extrapolated between them, so this stays well below it (and above the
+/// verified 100 KB) rather than trusting the estimate.
+const MAX_SHARE_BYTES: usize = 250_000;
 
 /// Share the whole history as JSON; returns what was shared.
 pub async fn share_export<P: gummiband_core::Persistence>(

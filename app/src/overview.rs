@@ -1,5 +1,5 @@
-//! The Overview screen. For now only the Export JSON button; the charts
-//! (progress, readout, value) get their own cards above it in later slices.
+//! The Overview screen: the progress chart and the tracked-value charts with
+//! their tap readout, then the Export JSON button.
 
 use dioxus::prelude::*;
 

@@ -8,7 +8,7 @@ use chrono::NaiveDate;
 use crate::{
     ArchiveError, Cadence, Cell, CheckInError, Direction, Error, FormField, Habit, HabitDraft,
     HabitEdit, HabitId, HabitWindow, Habits, Level, Period, PeriodState, Persistence, Status,
-    Streak, Target, TargetChange, TargetDraft, Tracker, TrackerError, VersionEdit,
+    Streak, Target, TargetChange, TargetDraft, TargetError, Tracker, TrackerError, VersionEdit,
 };
 
 fn day(d: u32) -> NaiveDate {
@@ -83,8 +83,12 @@ where
     streak_tolerates_one_miss_and_resets_on_two(Habits::new(fresh().await)).await;
     streaks_belong_to_their_habit(Habits::new(fresh().await)).await;
     streak_of_an_unknown_habit_is_refused(Habits::new(fresh().await)).await;
-    ending_takes_effect_next_period_and_current_still_accepts_check_ins(Habits::new(fresh().await))
-        .await;
+    ending_takes_effect_immediately_and_the_current_period_refuses_check_ins(Habits::new(
+        fresh().await,
+    ))
+    .await;
+    reactivating_makes_the_habit_checkable_in_the_current_period(Habits::new(fresh().await)).await;
+    ending_in_the_creation_period_keeps_the_creation_entry(Habits::new(fresh().await)).await;
     ended_habits_leave_the_window_and_join_the_ended_list(Habits::new(fresh().await)).await;
     reactivation_is_allowed_from_either_end_and_leaves_a_gap(Habits::new(fresh().await)).await;
     reactivating_in_the_same_period_leaves_no_gap(Habits::new(fresh().await)).await;
@@ -96,6 +100,8 @@ where
     archiving_hides_a_version_but_keeps_it_in_history(Habits::new(fresh().await)).await;
     the_last_active_version_of_a_level_cannot_be_archived(Habits::new(fresh().await)).await;
     archived_versions_are_rejected_for_new_and_backfilled_check_ins(Habits::new(fresh().await))
+        .await;
+    a_check_in_keeps_its_archived_version_when_only_the_value_changes(Habits::new(fresh().await))
         .await;
     archiving_needs_a_known_habit_and_version(Habits::new(fresh().await)).await;
     a_value_is_stored_with_its_check_in(Habits::new(fresh().await)).await;
@@ -114,8 +120,12 @@ where
     a_value_logged_this_period_is_judged_against_the_new_target(Habits::new(fresh().await)).await;
     setting_again_in_the_same_period_replaces_the_step(Habits::new(fresh().await)).await;
     only_the_latest_step_can_be_removed(Habits::new(fresh().await)).await;
+    removing_an_older_step_never_changes_a_past_hit_marker(Habits::new(fresh().await)).await;
+    editing_lists_a_bad_target_together_with_the_other_errors(Habits::new(fresh().await)).await;
     direction_is_per_step(Habits::new(fresh().await)).await;
     a_backfilled_week_is_judged_against_its_own_target(Habits::new(fresh().await)).await;
+    habits_and_versions_get_distinct_stable_uuids(Habits::new(fresh().await)).await;
+    crate::test_support::export_contract::run_all(&fresh).await;
 }
 
 fn tracked(title: &str) -> HabitDraft {
@@ -543,20 +553,45 @@ async fn only_the_latest_step_can_be_removed<P: Persistence>(h: Habits<P>) {
             step(Direction::AtMost, 85.0, p(15)),
         ]
     );
-    let habit = set_target(&h, habit.id, TargetChange::Remove, 20)
+    // A step from an earlier period is locked: removing it would change how
+    // past values were judged.
+    assert_eq!(
+        set_target(&h, habit.id, TargetChange::Remove, 20)
+            .await
+            .unwrap_err(),
+        Error::Target(TargetError::StepLocked)
+    );
+    // Back in the period it started in, it can go.
+    let habit = set_target(&h, habit.id, TargetChange::Remove, 15)
         .await
         .unwrap();
-    let habit = set_target(&h, habit.id, TargetChange::Remove, 20)
+    assert_eq!(habit.targets, [step(Direction::AtMost, 100.0, p(10))]);
+    let habit = set_target(&h, habit.id, TargetChange::Remove, 10)
         .await
         .unwrap();
     assert_eq!(habit.targets, []);
     weigh(&h, &habit, 20, 50.0, 20).await;
     let c = cell_at(&h, habit.id, 20, 20).await;
     assert_eq!((c.target, c.hit), (None, None));
-    assert!(
+    assert_eq!(
         set_target(&h, habit.id, TargetChange::Remove, 20)
             .await
-            .is_err()
+            .unwrap_err(),
+        Error::Target(TargetError::NothingToRemove)
+    );
+}
+
+async fn removing_an_older_step_never_changes_a_past_hit_marker<P: Persistence>(h: Habits<P>) {
+    let habit = weigh_in(&h, 10, 80.0).await;
+    weigh(&h, &habit, 12, 85.0, 12).await;
+    assert_eq!(cell_at(&h, habit.id, 12, 14).await.hit, Some(false));
+    let _ = set_target(&h, habit.id, TargetChange::Remove, 14)
+        .await
+        .unwrap_err();
+    assert_eq!(cell_at(&h, habit.id, 12, 14).await.hit, Some(false));
+    assert_eq!(
+        cell_at(&h, habit.id, 12, 14).await.target,
+        Some(step(Direction::AtMost, 80.0, p(10)))
     );
 }
 
@@ -610,6 +645,44 @@ async fn a_backfilled_week_is_judged_against_its_own_target<P: Persistence>(h: H
     assert_eq!(cell(2).hit, Some(true));
     assert_eq!(cell(16).target.map(|t| t.value), Some(70.0));
     assert_eq!(cell(16).hit, Some(false));
+}
+
+async fn habits_and_versions_get_distinct_stable_uuids<P: Persistence>(h: Habits<P>) {
+    use crate::test_support::export_contract::is_uuid_v4;
+    let a = h.save_habit(draft("A"), day(22)).await.unwrap();
+    let b = h.save_habit(draft("B"), day(22)).await.unwrap();
+    let all = |hs: &[&Habit]| -> Vec<String> {
+        hs.iter()
+            .flat_map(|x| {
+                std::iter::once(x.uuid.clone()).chain(x.versions.iter().map(|v| v.uuid.clone()))
+            })
+            .collect()
+    };
+    let before = all(&[&a, &b]);
+    assert!(before.iter().all(|u| is_uuid_v4(u)), "{before:?}");
+    let mut sorted = before.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(sorted.len(), before.len(), "all ids are distinct");
+    // Editing text and adding a version keeps the old ids and mints a new one.
+    let mut edit = HabitEdit::from_habit(&a);
+    edit.title = "Renamed".into();
+    edit.versions[0].text = "changed".into();
+    edit.versions.push(VersionEdit {
+        id: None,
+        level: Level::Mini,
+        text: "extra".into(),
+    });
+    let updated = h.update_habit(edit, day(22)).await.unwrap();
+    assert_eq!(updated.uuid, a.uuid);
+    for (old, new) in a.versions.iter().zip(&updated.versions) {
+        assert_eq!(old.uuid, new.uuid);
+    }
+    let extra = &updated.versions.last().unwrap().uuid;
+    assert!(is_uuid_v4(extra) && !before.contains(extra));
+    // Reading it back gives the same ids.
+    let w = h.window(Cadence::Daily, day(22)).await.unwrap();
+    assert_eq!(w[0].habit, updated);
 }
 
 /// A habit with a second mini version; returns (habit, first mini, second mini).
@@ -684,12 +757,7 @@ async fn archived_versions_are_rejected_for_new_and_backfilled_check_ins<P: Pers
     h.archive_version(habit.id, first).await.unwrap();
     // The existing check-in stays.
     assert_eq!(state_of(&h, 22, 7).await, PeriodState::Done(Level::Mini));
-    // Neither today, nor a backfill, nor a fresh period can choose it.
-    refused(
-        h.check_in(habit.id, p(22), Level::Mini, first, day(22))
-            .await,
-        CheckInError::VersionArchived,
-    );
+    // A backfill or a fresh period cannot choose it.
     refused(
         h.check_in(habit.id, p(20), Level::Mini, first, day(22))
             .await,
@@ -698,6 +766,44 @@ async fn archived_versions_are_rejected_for_new_and_backfilled_check_ins<P: Pers
     h.check_in(habit.id, p(20), Level::Mini, second, day(22))
         .await
         .unwrap();
+}
+
+async fn a_check_in_keeps_its_archived_version_when_only_the_value_changes<P: Persistence>(
+    h: Habits<P>,
+) {
+    let saved = h.save_habit(tracked("Weigh"), day(18)).await.unwrap();
+    let mut edit = HabitEdit::from_habit(&saved);
+    edit.versions.push(VersionEdit {
+        id: None,
+        level: Level::Mini,
+        text: "one page".into(),
+    });
+    let habit = h.update_habit(edit, day(22)).await.unwrap();
+    let first = version(&saved, Level::Mini);
+    let second = habit.versions.last().unwrap().id;
+    h.check_in_valued(habit.id, p(22), Level::Mini, first, Some(80.0), day(22))
+        .await
+        .unwrap();
+    h.archive_version(habit.id, first).await.unwrap();
+    // Correcting the value keeps the stored (now archived) version.
+    h.check_in_valued(habit.id, p(22), Level::Mini, first, Some(81.5), day(22))
+        .await
+        .unwrap();
+    assert_eq!(value_at(&h, 22).await, Some(81.5));
+    // Only that exact version for that exact period is exempt.
+    refused(
+        h.check_in_valued(habit.id, p(21), Level::Mini, first, Some(81.5), day(22))
+            .await,
+        CheckInError::VersionArchived,
+    );
+    h.check_in_valued(habit.id, p(22), Level::Mini, second, Some(81.5), day(22))
+        .await
+        .unwrap();
+    refused(
+        h.check_in_valued(habit.id, p(22), Level::Mini, first, Some(81.5), day(22))
+            .await,
+        CheckInError::VersionArchived,
+    );
 }
 
 async fn archiving_needs_a_known_habit_and_version<P: Persistence>(h: Habits<P>) {
@@ -1157,6 +1263,34 @@ async fn invalid_edit_lists_every_error_and_changes_nothing<P: Persistence>(h: H
     assert_eq!(w[0].habit, saved);
 }
 
+async fn editing_lists_a_bad_target_together_with_the_other_errors<P: Persistence>(h: Habits<P>) {
+    let saved = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
+    let mut edit = HabitEdit::from_habit(&saved);
+    edit.title = " ".into();
+    edit.target = TargetChange::Set(TargetDraft {
+        direction: Direction::AtMost,
+        value: None,
+    });
+    assert_eq!(
+        fields(h.update_habit(edit, day(22)).await.unwrap_err()),
+        [FormField::Title, FormField::TargetValue]
+    );
+    // A bad tracker comes with a bad target in the same list.
+    let mut edit = HabitEdit::from_habit(&saved);
+    edit.tracker = Some(Tracker {
+        name: "".into(),
+        unit: "kg".into(),
+    });
+    edit.target = TargetChange::Set(TargetDraft {
+        direction: Direction::AtMost,
+        value: None,
+    });
+    assert_eq!(
+        fields(h.update_habit(edit, day(22)).await.unwrap_err()),
+        [FormField::TrackerName, FormField::TargetValue]
+    );
+}
+
 async fn cadence_of_an_existing_habit_cannot_change<P: Persistence>(h: Habits<P>) {
     let saved = h.save_habit(draft("Read"), day(22)).await.unwrap();
     let mut edit = HabitEdit::from_habit(&saved);
@@ -1266,7 +1400,9 @@ async fn streak_of_an_unknown_habit_is_refused<P: Persistence>(h: Habits<P>) {
     );
 }
 
-async fn ending_takes_effect_next_period_and_current_still_accepts_check_ins<P: Persistence>(
+async fn ending_takes_effect_immediately_and_the_current_period_refuses_check_ins<
+    P: Persistence,
+>(
     h: Habits<P>,
 ) {
     let habit = h.save_habit(draft("Read"), day(20)).await.unwrap();
@@ -1275,14 +1411,26 @@ async fn ending_takes_effect_next_period_and_current_still_accepts_check_ins<P: 
         .await
         .unwrap();
     assert_eq!(ended.status(), Status::Abandoned);
-    // Today still accepts check-ins; tomorrow is a gap.
-    check_in_days(&h, &habit, &[22]).await;
+    // Today is already closed, with a distinct error; so is every later day.
     let v = version(&habit, Level::Mini);
     refused(
-        h.check_in(habit.id, p(23), Level::Mini, v, day(23)).await,
-        CheckInError::Gap,
+        h.check_in(habit.id, p(22), Level::Mini, v, day(22)).await,
+        CheckInError::Ended,
     );
-    // The history keeps {status, from} entries, the first being creation.
+    refused(
+        h.check_in_valued(habit.id, p(22), Level::Mini, v, None, day(22))
+            .await,
+        CheckInError::Ended,
+    );
+    refused(h.clear(habit.id, p(22), day(22)).await, CheckInError::Ended);
+    refused(
+        h.check_in(habit.id, p(23), Level::Mini, v, day(23)).await,
+        CheckInError::Ended,
+    );
+    // Periods before the end stay editable.
+    check_in_days(&h, &habit, &[21]).await;
+    // The history keeps {status, from} entries, the first being creation;
+    // `from` is the first period the status applies to.
     let history = &ended.history;
     assert_eq!(history.len(), 2);
     assert_eq!(
@@ -1291,8 +1439,59 @@ async fn ending_takes_effect_next_period_and_current_still_accepts_check_ins<P: 
     );
     assert_eq!(
         (history[1].status, history[1].from),
-        (Status::Abandoned, p(23))
+        (Status::Abandoned, p(22))
     );
+}
+
+async fn ending_in_the_creation_period_keeps_the_creation_entry<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(draft("Read"), day(20)).await.unwrap();
+    let ended = h
+        .set_status(habit.id, Status::Abandoned, day(20))
+        .await
+        .unwrap();
+    let got: Vec<_> = ended.history.iter().map(|c| (c.status, c.from)).collect();
+    assert_eq!(
+        got,
+        vec![(Status::Active, p(20)), (Status::Abandoned, p(20))]
+    );
+    // Undoing in the same period restores the plain history.
+    let back = h
+        .set_status(habit.id, Status::Active, day(20))
+        .await
+        .unwrap();
+    assert_eq!(back.history.len(), 1);
+}
+
+async fn reactivating_makes_the_habit_checkable_in_the_current_period<P: Persistence>(
+    h: Habits<P>,
+) {
+    let habit = h.save_habit(draft("Read"), day(20)).await.unwrap();
+    let v = version(&habit, Level::Mini);
+    h.set_status(habit.id, Status::Abandoned, day(22))
+        .await
+        .unwrap();
+    // Later, on day 25: the days 22 to 24 stay a gap, today is usable.
+    let back = h
+        .set_status(habit.id, Status::Active, day(25))
+        .await
+        .unwrap();
+    assert_eq!(
+        (back.history[2].status, back.history[2].from),
+        (Status::Active, p(25))
+    );
+    h.check_in(habit.id, p(25), Level::Mini, v, day(25))
+        .await
+        .unwrap();
+    refused(
+        h.check_in(habit.id, p(24), Level::Mini, v, day(25)).await,
+        CheckInError::Gap,
+    );
+    let w = h.window(Cadence::Daily, day(25)).await.unwrap();
+    // Days 18 to 32: 22 to 24 are gaps, 25 done.
+    assert_eq!(w[0].cells[7].state, PeriodState::Done(Level::Mini));
+    assert_eq!(w[0].cells[6].state, PeriodState::Gap);
+    assert_eq!(w[0].cells[4].state, PeriodState::Gap);
+    assert_eq!(w[0].cells[3].state, PeriodState::Missed);
 }
 
 async fn ended_habits_leave_the_window_and_join_the_ended_list<P: Persistence>(h: Habits<P>) {
@@ -1336,14 +1535,14 @@ async fn reactivation_is_allowed_from_either_end_and_leaves_a_gap<P: Persistence
     h.set_status(habit.id, Status::Active, day(10))
         .await
         .unwrap();
-    // Active until 5, gap 6 to 10, active again from 11.
+    // Active until 4, gap 5 to 9, active again from 10.
     let w = h.window(Cadence::Daily, day(12)).await.unwrap();
     let got: Vec<_> = w[0].cells[5..=9].iter().map(|c| c.state).collect();
-    // Cells are days 10 to 14: day 10 gap, day 11 and 12 active.
+    // Cells are days 10 to 14: 10 and 11 missed, 12 current.
     assert_eq!(
         got,
         vec![
-            PeriodState::Gap,
+            PeriodState::Missed,
             PeriodState::Missed,
             PeriodState::Pending,
             PeriodState::Future,
@@ -1373,20 +1572,20 @@ async fn reactivating_in_the_same_period_leaves_no_gap<P: Persistence>(h: Habits
 
 async fn streak_skips_the_gap_between_end_and_reactivation<P: Persistence>(h: Habits<P>) {
     let habit = h.save_habit(draft("Read"), day(1)).await.unwrap();
-    check_in_days(&h, &habit, &[1, 2, 3]).await;
+    check_in_days(&h, &habit, &[1, 2]).await;
     h.set_status(habit.id, Status::Abandoned, day(3))
         .await
         .unwrap();
-    // Days 4 to 9 are a gap; reactivated on day 9, active from day 10.
+    // Days 3 to 8 are a gap; reactivated on day 9, which is active again.
     h.set_status(habit.id, Status::Active, day(9))
         .await
         .unwrap();
-    check_in_days(&h, &habit, &[10, 11]).await;
-    let s = h.streak(habit.id, day(12)).await.unwrap();
+    check_in_days(&h, &habit, &[9, 10]).await;
+    let s = h.streak(habit.id, day(11)).await.unwrap();
     assert_eq!(
         s,
         Streak {
-            count: 5,
+            count: 4,
             at_risk: false
         }
     );
@@ -1395,12 +1594,12 @@ async fn streak_skips_the_gap_between_end_and_reactivation<P: Persistence>(h: Ha
 async fn misses_either_side_of_a_gap_are_consecutive<P: Persistence>(h: Habits<P>) {
     let habit = h.save_habit(draft("Read"), day(1)).await.unwrap();
     check_in_days(&h, &habit, &[1, 2]).await;
-    // Day 3 is missed; ended on day 3 (gap from 4), reactivated on day 5
-    // (active from 6). Day 6 missed, day 7 pending.
-    h.set_status(habit.id, Status::Achieved, day(3))
+    // Day 3 is missed; ended on day 4 (gap 4 and 5), reactivated on day 6.
+    // Day 6 missed, day 7 pending.
+    h.set_status(habit.id, Status::Achieved, day(4))
         .await
         .unwrap();
-    h.set_status(habit.id, Status::Active, day(5))
+    h.set_status(habit.id, Status::Active, day(6))
         .await
         .unwrap();
     let s = h.streak(habit.id, day(7)).await.unwrap();
@@ -1428,15 +1627,15 @@ async fn backfill_into_a_gap_is_rejected_but_active_periods_still_work<P: Persis
     h.set_status(habit.id, Status::Active, day(15))
         .await
         .unwrap();
-    // Active 10 to 12, gap 13 to 15, active from 16. Today is day 17.
-    for gap in [13, 14, 15] {
+    // Active 10 to 11, gap 12 to 14, active from 15. Today is day 17.
+    for gap in [12, 13, 14] {
         refused(
             h.check_in(habit.id, p(gap), Level::Mini, v, day(17)).await,
             CheckInError::Gap,
         );
         refused(h.clear(habit.id, p(gap), day(17)).await, CheckInError::Gap);
     }
-    for open in [11, 12, 16, 17] {
+    for open in [11, 15, 16, 17] {
         h.check_in(habit.id, p(open), Level::Mini, v, day(17))
             .await
             .unwrap();

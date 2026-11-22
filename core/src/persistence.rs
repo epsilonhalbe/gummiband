@@ -1,5 +1,6 @@
 use crate::{
-    Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, StatusChange, VersionId,
+    ArchiveError, Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, StatusChange,
+    VersionId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,10 +40,13 @@ pub trait Persistence {
         habit: HabitId,
         history: Vec<StatusChange>,
     ) -> Result<Habit, StorageError>;
-    /// Mark a version of a habit archived. Returns the stored habit.
+    /// Mark a version of a habit archived and return the stored habit, unless
+    /// it is the only active version of its level: then nothing changes and
+    /// `Ok(Err(ArchiveError::LastActive(_)))` comes back. The check and the
+    /// update must be one atomic step, since two quick Deletes may race.
     async fn archive_version(
         &self,
         habit: HabitId,
         version: VersionId,
-    ) -> Result<Habit, StorageError>;
+    ) -> Result<Result<Habit, ArchiveError>, StorageError>;
 }

@@ -25,11 +25,14 @@ pub use habit::{
     StatusChange, Tracker, Version, VersionEdit, VersionId,
 };
 pub use habits::{
-    ArchiveError, Cell, CheckIn, CheckInError, Error, HabitWindow, Habits, TrackerError,
+    ArchiveError, Cell, CheckIn, CheckInError, Error, HabitWindow, Habits, TargetError,
+    TrackerError,
 };
 pub use history::{HabitHistory, HistoryPoint};
 pub use period::{Cadence, Period, WINDOW_FUTURE, WINDOW_PAST};
 pub use persistence::{Persistence, StorageError};
 pub use readout::{Readout, ReadoutTarget, ReadoutValue, ReadoutVersion, readout};
 pub use streak::{Streak, streak};
-pub use target::{Direction, Target, TargetChange, TargetDraft, target_in_effect};
+pub use target::{
+    Direction, Target, TargetChange, TargetDraft, latest_removable, target_in_effect,
+};

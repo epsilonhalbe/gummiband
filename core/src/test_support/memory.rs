@@ -1,9 +1,15 @@
 use std::sync::Mutex;
 
 use crate::{
-    Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, Persistence, Status,
-    StatusChange, StorageError, Version, VersionId,
+    ArchiveError, Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, Persistence,
+    Status, StatusChange, StorageError, Version, VersionId,
 };
+
+/// A deterministic id in UUID v4 shape: `kind` 1 for habits, 2 for versions.
+/// The sqlx adapter mints random ones; the fake stays reproducible.
+fn fake_uuid(kind: u32, n: i64) -> String {
+    format!("{kind:08x}-0000-4000-8000-{n:012x}")
+}
 
 #[derive(Default)]
 pub struct MemoryPersistence {
@@ -18,6 +24,7 @@ impl Persistence for MemoryPersistence {
         let first_version = habits.iter().map(|h| h.versions.len()).sum::<usize>() as i64;
         let habit = Habit {
             id,
+            uuid: fake_uuid(1, id.0),
             title: new.title,
             why: new.why,
             what: new.what,
@@ -36,6 +43,7 @@ impl Persistence for MemoryPersistence {
                 .enumerate()
                 .map(|(i, (level, text))| Version {
                     id: VersionId(first_version + i as i64 + 1),
+                    uuid: fake_uuid(2, first_version + i as i64 + 1),
                     level,
                     text,
                     archived: false,
@@ -104,6 +112,7 @@ impl Persistence for MemoryPersistence {
             next_version += 1;
             habit.versions.push(Version {
                 id: VersionId(next_version),
+                uuid: fake_uuid(2, next_version),
                 level,
                 text,
                 archived: false,
@@ -130,18 +139,30 @@ impl Persistence for MemoryPersistence {
         &self,
         habit: HabitId,
         version: VersionId,
-    ) -> Result<Habit, StorageError> {
+    ) -> Result<Result<Habit, ArchiveError>, StorageError> {
+        // One lock for the guard and the update: atomic.
         let mut habits = self.habits.lock().unwrap();
         let habit = habits
             .iter_mut()
             .find(|h| h.id == habit)
             .ok_or_else(|| StorageError("no such habit".into()))?;
-        habit
+        let level = habit
             .versions
-            .iter_mut()
+            .iter()
             .find(|v| v.id == version)
             .ok_or_else(|| StorageError("no such version".into()))?
-            .archived = true;
-        Ok(habit.clone())
+            .level;
+        let others = habit
+            .versions
+            .iter()
+            .filter(|o| o.level == level && !o.archived && o.id != version)
+            .count();
+        if others == 0 {
+            return Ok(Err(ArchiveError::LastActive(level)));
+        }
+        if let Some(v) = habit.versions.iter_mut().find(|v| v.id == version) {
+            v.archived = true;
+        }
+        Ok(Ok(habit.clone()))
     }
 }

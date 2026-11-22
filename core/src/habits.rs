@@ -4,6 +4,7 @@ use chrono::NaiveDate;
 
 use crate::history::{self, HabitHistory};
 use crate::streak::streak;
+use crate::target::latest_removable;
 use crate::{
     Cadence, Direction, FormError, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate,
     Level, NewHabit, Period, PeriodState, Persistence, Status, StatusChange, StorageError, Streak,
@@ -22,6 +23,8 @@ pub enum Error {
     Validation(Vec<FormError>),
     /// A tracker change was refused; see [`TrackerError`].
     Tracker(TrackerError),
+    /// A target removal was refused; see [`TargetError`].
+    Target(TargetError),
     Storage(StorageError),
 }
 
@@ -34,6 +37,8 @@ pub enum CheckInError {
     /// The habit was not active in the period: before it was created, or
     /// between an end and a reactivation.
     Gap,
+    /// The habit is achieved or abandoned from this period on.
+    Ended,
     /// The period is not within 7 periods of the current one.
     OutsideWindow,
     UnknownVersion,
@@ -44,6 +49,33 @@ pub enum CheckInError {
     NoTracker,
     /// The value is not a finite number.
     InvalidValue,
+}
+
+/// Why removing the latest target step was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetError {
+    /// The tracker has no target to remove.
+    NothingToRemove,
+    /// The latest step started in an earlier period; removing it would change
+    /// how past values were judged. Set a new target instead.
+    StepLocked,
+}
+
+impl std::fmt::Display for TargetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            TargetError::NothingToRemove => "There is no target to remove.",
+            TargetError::StepLocked => {
+                "This target started in an earlier period and can't be removed; set a new one instead."
+            }
+        })
+    }
+}
+
+impl From<TargetError> for Error {
+    fn from(e: TargetError) -> Self {
+        Error::Target(e)
+    }
 }
 
 /// Why a tracker change was refused.
@@ -77,6 +109,7 @@ impl std::fmt::Display for CheckInError {
             CheckInError::UnknownHabit => "That habit no longer exists.",
             CheckInError::Future => "You can't check in for the future.",
             CheckInError::Gap => "This habit wasn't active then.",
+            CheckInError::Ended => "This habit has ended: reactivate it to check in.",
             CheckInError::OutsideWindow => "That day is too far back to change.",
             CheckInError::UnknownVersion => "That version doesn't belong to this habit.",
             CheckInError::VersionLevelMismatch => "That version belongs to another level.",
@@ -150,6 +183,7 @@ impl std::fmt::Display for Error {
             Error::CheckIn(e) => e.fmt(f),
             Error::Archive(e) => e.fmt(f),
             Error::Tracker(e) => e.fmt(f),
+            Error::Target(e) => e.fmt(f),
             Error::Validation(errors) => {
                 let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
                 f.write_str(&messages.join(" "))
@@ -297,6 +331,11 @@ impl<P: Persistence> Habits<P> {
                 errors.push(missing_version(level));
             }
         }
+        // A new target is validated in the same pass, so every error is listed.
+        let new_target = match &edit.target {
+            TargetChange::Set(draft) => checked_target(*draft, tracker.is_some(), &mut errors),
+            _ => None,
+        };
         if !errors.is_empty() {
             errors.sort_by_key(|e| e.field.step());
             return Err(Error::Validation(errors));
@@ -314,20 +353,22 @@ impl<P: Persistence> Habits<P> {
         if tracker.is_none() {
             targets.clear();
         }
+        let current = Period::containing(habit.cadence, today);
         match edit.target {
             TargetChange::Keep => {}
             TargetChange::Remove => {
-                if targets.pop().is_none() {
-                    return Err(Error::Invalid("There is no target to remove.".into()));
+                if targets.is_empty() {
+                    return Err(TargetError::NothingToRemove.into());
                 }
+                // Past hit markers never change: only a step that starts in
+                // the current period may go.
+                if !latest_removable(&targets, current) {
+                    return Err(TargetError::StepLocked.into());
+                }
+                targets.pop();
             }
-            TargetChange::Set(draft) => {
-                let mut errors = Vec::new();
-                let set = checked_target(draft, tracker.is_some(), &mut errors);
-                let Some((direction, value)) = set else {
-                    return Err(Error::Validation(errors));
-                };
-                let current = Period::containing(habit.cadence, today);
+            TargetChange::Set(_) => {
+                let (direction, value) = new_target.expect("validated above");
                 // At most one step starts in a period: the latest is replaced.
                 if targets.last().is_some_and(|t| t.from >= current) {
                     targets.pop();
@@ -374,21 +415,15 @@ impl<P: Persistence> Habits<P> {
         if v.archived {
             return Ok(habit);
         }
-        let others = habit
-            .versions
-            .iter()
-            .filter(|o| o.level == v.level && !o.archived && o.id != version)
-            .count();
-        if others == 0 {
-            return Err(ArchiveError::LastActive(v.level).into());
-        }
-        Ok(self.store.archive_version(habit.id, version).await?)
+        // The last-active guard runs inside the store, atomically with the update.
+        Ok(self.store.archive_version(habit.id, version).await??)
     }
 
-    /// Set the status of a habit. It takes effect from the next period; the
-    /// current one still accepts check-ins. Any status may follow any other,
-    /// so ended habits can be reactivated. Setting the status the habit
-    /// already has (or is about to have) changes nothing.
+    /// Set the status of a habit. It takes effect immediately: from the
+    /// current period on, an ended habit takes no check-ins, and a
+    /// reactivated one takes them again. The periods in between stay gaps.
+    /// Any status may follow any other. Setting the status the habit already
+    /// has changes nothing; changing it twice in one period keeps the last.
     pub async fn set_status(
         &self,
         habit: HabitId,
@@ -400,16 +435,22 @@ impl<P: Persistence> Habits<P> {
             .habit(habit)
             .await?
             .ok_or(CheckInError::UnknownHabit)?;
-        let next = Period::containing(habit.cadence, today).offset(1);
-        // A change decided earlier this period and not yet in force is replaced.
+        let current = Period::containing(habit.cadence, today);
+        // A change made earlier in this period is replaced (an undo leaves no
+        // gap); the creation entry always stays.
         let mut history: Vec<StatusChange> = habit
             .history
             .iter()
             .copied()
-            .filter(|c| c.from < next)
+            .enumerate()
+            .filter(|(i, c)| *i == 0 || c.from < current)
+            .map(|(_, c)| c)
             .collect();
         if history.last().map(|c| c.status) != Some(status) {
-            history.push(StatusChange { status, from: next });
+            history.push(StatusChange {
+                status,
+                from: current,
+            });
         }
         if history == habit.history {
             return Ok(habit);
@@ -514,17 +555,14 @@ impl<P: Persistence> Habits<P> {
             .habit(habit)
             .await?
             .ok_or(CheckInError::UnknownHabit)?;
-        let current = Period::containing(habit.cadence, today);
         let check_ins = self.store.check_ins(habit.cadence).await?;
-        let done: HashMap<Period, Level> = check_ins
-            .iter()
-            .filter(|c| c.habit == habit.id)
-            .map(|c| (c.period, c.level))
-            .collect();
-        let states = std::iter::successors(Some(habit.created), |p| Some(p.offset(1)))
-            .take_while(|p| *p <= current)
-            .map(|p| habit.state_with(p, current, done.get(&p).copied()));
-        Ok(streak(states))
+        // The same reading of done and missed as the chart and the export.
+        let points = history::points(&habit, today, |p| {
+            check_ins
+                .iter()
+                .find(|c| c.habit == habit.id && c.period == p)
+        });
+        Ok(streak(points.iter().map(|p| p.state)))
     }
 
     /// Whether any check-in of `habit` carries a value, which locks the unit.
@@ -581,7 +619,15 @@ impl<P: Persistence> Habits<P> {
         if v.level != level {
             return Err(CheckInError::VersionLevelMismatch.into());
         }
-        if v.archived {
+        // An archived version cannot be newly chosen, but the check-in that
+        // already uses it may be corrected (value, same version).
+        let stored = self
+            .store
+            .check_ins(habit.cadence)
+            .await?
+            .into_iter()
+            .any(|c| c.habit == habit.id && c.period == period && c.version == version);
+        if v.archived && !stored {
             return Err(CheckInError::VersionArchived.into());
         }
         if let Some(value) = value {
@@ -638,7 +684,11 @@ impl<P: Persistence> Habits<P> {
             return Err(CheckInError::Future.into());
         }
         if !habit.is_active(period) {
-            return Err(CheckInError::Gap.into());
+            return Err(match habit.ended_from() {
+                Some(from) if period >= from => CheckInError::Ended,
+                _ => CheckInError::Gap,
+            }
+            .into());
         }
         Ok(habit)
     }

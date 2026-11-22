@@ -6,7 +6,7 @@ use dioxus::prelude::*;
 use gummiband_core::{
     Cadence, Direction, Error, FormError, Habit, HabitDraft, HabitEdit, HabitId, Level, Period,
     Status, Step, Target, TargetChange, TargetDraft, Tracker, VersionEdit, earliest_step,
-    target_in_effect,
+    latest_removable, target_in_effect,
 };
 
 use crate::labels::{target_since, target_text};
@@ -126,9 +126,16 @@ pub fn HabitWizard(
     let locked = locked().unwrap_or(false);
     let mut errors = use_signal(Vec::<FormError>::new);
     let mut failure = use_signal(|| None::<String>);
+    // True while a save, delete or status change runs: the buttons wait, so a
+    // second tap cannot race the first.
+    let mut busy = use_signal(|| false);
 
     let save_store = store.clone();
     let save = move |_| {
+        if busy() {
+            return;
+        }
+        busy.set(true);
         let habits = save_store.0.clone();
         spawn(async move {
             let draft = TargetDraft {
@@ -188,6 +195,7 @@ pub fn HabitWizard(
                         .await
                 }
             };
+            busy.set(false);
             match result {
                 Ok(_) => on_close.call(true),
                 Err(Error::Validation(list)) => {
@@ -198,7 +206,7 @@ pub fn HabitWizard(
                     errors.set(list);
                 }
                 Err(other) => {
-                    if matches!(other, Error::Tracker(_)) {
+                    if matches!(other, Error::Tracker(_) | Error::Target(_)) {
                         step.set(Step::Cadence);
                     }
                     errors.set(Vec::new());
@@ -210,9 +218,15 @@ pub fn HabitWizard(
 
     let end_store = store.clone();
     let end = use_callback(move |(id, status): (HabitId, Status)| {
+        if busy() {
+            return;
+        }
+        busy.set(true);
         let habits = end_store.0.clone();
         spawn(async move {
-            match habits.set_status(id, status, today()).await {
+            let result = habits.set_status(id, status, today()).await;
+            busy.set(false);
+            match result {
                 Ok(_) => on_close.call(true),
                 Err(e) => failure.set(Some(e.to_string())),
             }
@@ -231,8 +245,14 @@ pub fn HabitWizard(
         let (Some(habit_id), habits) = (editing_id, archive_store.0.clone()) else {
             return;
         };
+        if busy() {
+            return;
+        }
+        busy.set(true);
         spawn(async move {
-            match habits.archive_version(habit_id, version).await {
+            let result = habits.archive_version(habit_id, version).await;
+            busy.set(false);
+            match result {
                 Ok(_) => {
                     versions.write().retain(|v| v.id != Some(version));
                     failure.set(None);
@@ -387,6 +407,7 @@ pub fn HabitWizard(
                                         button {
                                             class: "btn btn-error btn-outline",
                                             id: "delete-{i}",
+                                            disabled: busy(),
                                             onclick: move |_| delete.call(i),
                                             "Delete"
                                         }
@@ -413,18 +434,20 @@ pub fn HabitWizard(
                                     button {
                                         class: "btn btn-sm",
                                         id: "achieve",
+                                        disabled: busy(),
                                         onclick: move |_| end.call((id, Status::Achieved)),
                                         "Mark achieved"
                                     }
                                     button {
                                         class: "btn btn-sm btn-error btn-outline",
                                         id: "abandon",
+                                        disabled: busy(),
                                         onclick: move |_| end.call((id, Status::Abandoned)),
                                         "Abandon"
                                     }
                                 }
                                 p { class: "text-sm opacity-60",
-                                    "Takes effect next period; today still accepts check-ins. You can reactivate it later from Ended habits."
+                                    "Takes effect immediately: today no longer accepts check-ins. You can reactivate it later from Ended habits."
                                 }
                             }
                         }
@@ -437,7 +460,7 @@ pub fn HabitWizard(
                             button { class: "btn", onclick: move |_| step.set(previous(current)), "Back" }
                         }
                         if current == Step::Versions {
-                            button { class: "btn btn-primary", id: "save", onclick: save, "Save" }
+                            button { class: "btn btn-primary", id: "save", disabled: busy(), onclick: save, "Save" }
                         } else {
                             button { class: "btn btn-primary", onclick: move |_| step.set(next(current)), "Next" }
                         }
@@ -525,7 +548,7 @@ fn target_section(
                                 onclick: move |_| remove.set(false),
                                 "Undo"
                             }
-                        } else {
+                        } else if latest_removable(ladder, current) {
                             button {
                                 class: "btn btn-sm btn-error btn-outline",
                                 id: "target-remove",
@@ -535,6 +558,11 @@ fn target_section(
                                 },
                                 "Remove"
                             }
+                        }
+                    }
+                    if !remove() && !latest_removable(ladder, current) {
+                        p { class: "text-sm opacity-60", id: "target-locked",
+                            "This target started in an earlier period, so it can't be removed. Set a new one to change it from now on."
                         }
                     }
                     if !remove() {

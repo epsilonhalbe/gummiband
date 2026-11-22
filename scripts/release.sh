@@ -13,7 +13,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-export SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-$HOME/.config/mise/age.txt}"
+age_key="${SOPS_AGE_KEY_FILE:-$HOME/.config/mise/age.txt}"
 secrets="${SECRETS_FILE:-$root/.secrets.yaml}"
 out_dir="${OUT_DIR:-$root/dist}"
 dx="$(mise where cargo:dioxus-cli)/bin/dx"
@@ -23,28 +23,35 @@ gradle_dir="$root/target/dx/gummiband-app/release/android/app"
 
 build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
 
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-chmod 700 "$tmp"
+# Secrets are read only after the build, and only the signing step sees them:
+# dx, gradle and everything they spawn run without the passwords or the
+# keystore in their environment or on disk. The age key path is passed to sops
+# alone, not exported either.
+get() { SOPS_AGE_KEY_FILE="$age_key" sops decrypt --extract "[\"$1\"]" "$secrets"; }
 
-get() { sops decrypt --extract "[\"$1\"]" "$secrets"; }
-KEYSTORE_PASSWORD="$(get KEYSTORE_PASSWORD)"
+# Fail fast, before a long build, if the secrets cannot be decrypted. The
+# alias is not a secret.
 KEY_ALIAS="$(get KEY_ALIAS)"
-KEY_PASSWORD="$(get KEY_PASSWORD)"
-export KEYSTORE_PASSWORD KEY_PASSWORD
-get KEYSTORE_BASE64 | base64 -d >"$tmp/release.jks"
 
 # 1. Rust + generated Android project (dx's own output here is a debug APK
 #    and is ignored), 2. unsigned release APK from that project.
 (cd "$root/app" && "$dx" bundle --android --release --package-types apk)
 "$gradle_dir/gradlew" -p "$gradle_dir" --no-daemon :app:assembleRelease
 
-# 3. align, 4. sign, 5. verify.
+# 3. align, 4. sign, 5. verify. The temp dir holds the decrypted keystore
+#    for this step only and is removed on exit.
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+chmod 700 "$tmp"
+
 unsigned="$gradle_dir/app/build/outputs/apk/release/app-release-unsigned.apk"
 "$build_tools/zipalign" -f -p 4 "$unsigned" "$tmp/aligned.apk"
 mkdir -p "$out_dir"
 signed="$out_dir/gummiband-release.apk"
-"$build_tools/apksigner" sign --ks "$tmp/release.jks" \
+(umask 077 && get KEYSTORE_BASE64 | base64 -d >"$tmp/release.jks")
+# The passwords exist only in apksigner's environment (this one command).
+KEYSTORE_PASSWORD="$(get KEYSTORE_PASSWORD)" KEY_PASSWORD="$(get KEY_PASSWORD)" \
+  "$build_tools/apksigner" sign --ks "$tmp/release.jks" \
   --ks-key-alias "$KEY_ALIAS" \
   --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
   --out "$signed" "$tmp/aligned.apk"

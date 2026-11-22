@@ -10,6 +10,29 @@ use crate::{Store, today};
 /// How far the value stepper moves per tap.
 const STEP: f64 = 0.5;
 
+/// What the user typed into the value field.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ValueInput {
+    /// An emptied field: the user wants the value gone.
+    Clear,
+    Number(f64),
+    /// Not a number (such as "abc"): the stored value stays and an error shows.
+    Invalid,
+}
+
+/// Read the value field. A decimal comma counts as a dot ("82,6"); only a
+/// blank field clears the value, anything unreadable keeps it.
+fn parse_value(raw: &str) -> ValueInput {
+    let text = raw.trim();
+    if text.is_empty() {
+        return ValueInput::Clear;
+    }
+    match text.replace(',', ".").parse::<f64>() {
+        Ok(n) if n.is_finite() => ValueInput::Number(n),
+        _ => ValueInput::Invalid,
+    }
+}
+
 fn label(level: Level) -> &'static str {
     match level {
         Level::Mini => "Mini",
@@ -52,12 +75,18 @@ pub fn CheckInPanel(
     let mut shown = use_signal(|| done_level);
     let level = shown().or(done_level);
 
-    let value = cell.value;
+    // The working value: taps update it at once, so quick taps on - and +
+    // build on each other instead of on the last saved prop.
+    let working = use_signal(|| cell.value);
+    let nonce = use_signal(|| 0u32);
+    let value = working();
     let save = {
         let store = store.clone();
         let habit_id = habit.id;
         let period = cell.period;
         move |level: Level, version, value: Option<f64>| {
+            let mut w = working;
+            w.set(value);
             let habits = store.0.clone();
             spawn(async move {
                 match habits
@@ -80,6 +109,8 @@ pub fn CheckInPanel(
         move |_| {
             let habits = store.0.clone();
             shown.set(None);
+            let mut w = working;
+            w.set(None);
             spawn(async move {
                 match habits.clear(habit_id, period, today()).await {
                     Ok(()) => {
@@ -161,15 +192,24 @@ pub fn CheckInPanel(
                     input {
                         id: "value-input",
                         class: "input input-sm w-24 text-center",
-                        r#type: "number",
-                        step: "0.5",
+                        // Text, not number: a number field reports "82,6" as empty.
+                        r#type: "text",
                         inputmode: "decimal",
                         // Re-keyed on the saved value so a tap refreshes the field.
-                        key: "{value:?}",
+                        key: "{value:?}-{nonce}",
                         value: value.map_or(String::new(), |v| v.to_string()),
                         onchange: {
                             let save = save.clone();
-                            move |e| save(level, version, e.value().trim().parse::<f64>().ok())
+                            move |e| match parse_value(&e.value()) {
+                                ValueInput::Number(n) => save(level, version, Some(n)),
+                                ValueInput::Clear => save(level, version, None),
+                                ValueInput::Invalid => {
+                                    error.set(Some("Enter a number, such as 82.6.".into()));
+                                    // Re-key the field so it shows the stored value again.
+                                    let mut n = nonce;
+                                    n += 1;
+                                }
+                            }
                         },
                     }
                     button {
@@ -212,6 +252,31 @@ pub fn CheckInPanel(
                     "Done"
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_decimal_comma_is_a_dot() {
+        assert_eq!(parse_value("82,6"), ValueInput::Number(82.6));
+        assert_eq!(parse_value(" 82.6 "), ValueInput::Number(82.6));
+        assert_eq!(parse_value("-3"), ValueInput::Number(-3.0));
+    }
+
+    #[test]
+    fn only_a_blank_field_clears_the_value() {
+        assert_eq!(parse_value(""), ValueInput::Clear);
+        assert_eq!(parse_value("   "), ValueInput::Clear);
+    }
+
+    #[test]
+    fn unreadable_input_is_invalid_not_a_clear() {
+        for raw in ["abc", "8 2", "82,6,1", "--", "NaN", "inf"] {
+            assert_eq!(parse_value(raw), ValueInput::Invalid, "{raw:?}");
         }
     }
 }

@@ -102,6 +102,7 @@ mod tests {
         let created = per(cadence, 9, 1);
         Habit {
             id: HabitId(1),
+            uuid: "h-1".into(),
             title: "Weigh".into(),
             why: String::new(),
             what: String::new(),
@@ -116,12 +117,14 @@ mod tests {
             versions: vec![
                 Version {
                     id: VersionId(1),
+                    uuid: "v-1".into(),
                     level: Level::Mini,
                     text: "Step on the scale".into(),
                     archived: false,
                 },
                 Version {
                     id: VersionId(2),
+                    uuid: "v-2".into(),
                     level: Level::Plus,
                     text: "Old routine".into(),
                     archived: true,
