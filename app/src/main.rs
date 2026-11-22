@@ -3,17 +3,19 @@ use std::rc::Rc;
 use chrono::{Datelike, NaiveDate, Weekday};
 use dioxus::prelude::*;
 use gummiband_core::{
-    Cadence, Cell, HabitDraft, HabitWindow, Habits, Level, Period, PeriodState, WINDOW_PAST,
+    Cadence, Cell, Habit, HabitWindow, Habits, Level, Period, PeriodState, WINDOW_PAST,
 };
 
 mod check_in;
 mod db;
+mod wizard;
 
 // Dead code on the host until slice #25 wires the exporter into the UI.
 #[allow(dead_code)]
 mod export;
 
 use db::SqlitePersistence;
+use wizard::HabitWizard;
 
 const APP_CSS: Asset = asset!("/assets/app.css");
 
@@ -61,6 +63,7 @@ fn App() -> Element {
 #[component]
 fn HabitsScreen(store: Store) -> Element {
     let mut creating = use_signal(|| false);
+    let mut editing = use_signal(|| None::<Habit>);
     let mut refresh = use_signal(|| 0u32);
     let windows = use_resource({
         let store = store.clone();
@@ -89,15 +92,18 @@ fn HabitsScreen(store: Store) -> Element {
                         store: store.clone(),
                         window: w.clone(),
                         on_change: move |_| refresh += 1,
+                        on_edit: move |h: Habit| editing.set(Some(h)),
                     }
                 }
             },
         }
-        if creating() {
-            CreateForm {
+        if creating() || editing().is_some() {
+            HabitWizard {
                 store: store.clone(),
+                habit: editing(),
                 on_close: move |saved: bool| {
                     creating.set(false);
+                    editing.set(None);
                     if saved {
                         refresh += 1;
                     }
@@ -115,7 +121,12 @@ fn HabitsScreen(store: Store) -> Element {
 }
 
 #[component]
-fn HabitCard(store: Store, window: HabitWindow, on_change: EventHandler<()>) -> Element {
+fn HabitCard(
+    store: Store,
+    window: HabitWindow,
+    on_change: EventHandler<()>,
+    on_edit: EventHandler<Habit>,
+) -> Element {
     let mut selected = use_signal(|| None::<Period>);
     let strip_id = format!("strip-{}", window.habit.id.0);
     let centre_id = strip_id.clone();
@@ -126,10 +137,19 @@ fn HabitCard(store: Store, window: HabitWindow, on_change: EventHandler<()>) -> 
              ?.scrollIntoView({{inline:'center',block:'nearest'}})"
         ));
     });
+    let habit = window.habit.clone();
     rsx! {
         div { class: "card card-border bg-base-100 mb-4",
             div { class: "card-body p-4",
-                h2 { class: "card-title", "{window.habit.title}" }
+                div { class: "flex items-center justify-between",
+                    h2 { class: "card-title", "{window.habit.title}" }
+                    button {
+                        class: "btn btn-ghost btn-sm",
+                        aria_label: "Edit habit",
+                        onclick: move |_| on_edit.call(habit.clone()),
+                        "Edit"
+                    }
+                }
                 div { id: "{strip_id}", class: "flex gap-1 overflow-x-auto pb-1",
                     for (i , cell) in window.cells.iter().enumerate() {
                         CellView {
@@ -202,74 +222,5 @@ fn symbol(state: PeriodState) -> (&'static str, &'static str) {
         PeriodState::Pending => ("\u{25CB}", ""),
         PeriodState::Future => ("\u{00B7}", "opacity-40"),
         PeriodState::Gap => ("\u{2013}", "opacity-40"),
-    }
-}
-
-#[component]
-fn CreateForm(store: Store, on_close: EventHandler<bool>) -> Element {
-    let mut title = use_signal(String::new);
-    let mut mini = use_signal(String::new);
-    let mut plus = use_signal(String::new);
-    let mut elite = use_signal(String::new);
-    let mut error = use_signal(|| None::<String>);
-    let save = move |_| {
-        let habits = store.0.clone();
-        let draft = HabitDraft {
-            title: title(),
-            cadence: Cadence::Daily,
-            versions: vec![
-                (Level::Mini, mini()),
-                (Level::Plus, plus()),
-                (Level::Elite, elite()),
-            ],
-        };
-        spawn(async move {
-            match habits.save_habit(draft, today()).await {
-                Ok(_) => on_close.call(true),
-                Err(e) => error.set(Some(e.to_string())),
-            }
-        });
-    };
-    rsx! {
-        div { class: "card card-border bg-base-100 mb-4",
-            div { class: "card-body p-4 gap-2",
-                h2 { class: "card-title", "New daily habit" }
-                input {
-                    id: "title",
-                    class: "input w-full",
-                    placeholder: "Title",
-                    value: "{title}",
-                    oninput: move |e| title.set(e.value()),
-                }
-                input {
-                    id: "mini",
-                    class: "input w-full",
-                    placeholder: "Mini version",
-                    value: "{mini}",
-                    oninput: move |e| mini.set(e.value()),
-                }
-                input {
-                    id: "plus",
-                    class: "input w-full",
-                    placeholder: "Plus version",
-                    value: "{plus}",
-                    oninput: move |e| plus.set(e.value()),
-                }
-                input {
-                    id: "elite",
-                    class: "input w-full",
-                    placeholder: "Elite version",
-                    value: "{elite}",
-                    oninput: move |e| elite.set(e.value()),
-                }
-                if let Some(e) = error() {
-                    div { class: "alert alert-error", "{e}" }
-                }
-                div { class: "card-actions justify-end",
-                    button { class: "btn", onclick: move |_| on_close.call(false), "Cancel" }
-                    button { class: "btn btn-primary", id: "save", onclick: save, "Save" }
-                }
-            }
-        }
     }
 }

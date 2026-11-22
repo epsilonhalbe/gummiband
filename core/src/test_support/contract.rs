@@ -6,8 +6,8 @@ use std::future::Future;
 use chrono::NaiveDate;
 
 use crate::{
-    Cadence, CheckInError, Error, Habit, HabitDraft, HabitWindow, Habits, Level, Period,
-    PeriodState, Persistence,
+    Cadence, CheckInError, Error, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitWindow,
+    Habits, Level, Period, PeriodState, Persistence, VersionEdit,
 };
 
 fn day(d: u32) -> NaiveDate {
@@ -17,6 +17,9 @@ fn day(d: u32) -> NaiveDate {
 pub fn draft(title: &str) -> HabitDraft {
     HabitDraft {
         title: title.into(),
+        why: String::new(),
+        what: String::new(),
+        if_not: String::new(),
         cadence: Cadence::Daily,
         versions: vec![
             (Level::Mini, "1 page".into()),
@@ -53,6 +56,14 @@ where
     gaps_are_rejected(Habits::new(fresh().await)).await;
     periods_outside_the_window_are_rejected(Habits::new(fresh().await)).await;
     versions_must_exist_and_match_the_level(Habits::new(fresh().await)).await;
+    invalid_save_lists_every_error(Habits::new(fresh().await)).await;
+    only_daily_habits_can_be_created_for_now(Habits::new(fresh().await)).await;
+    why_what_if_not_are_stored_trimmed(Habits::new(fresh().await)).await;
+    editing_text_keeps_version_ids(Habits::new(fresh().await)).await;
+    editing_can_add_a_version_to_a_level(Habits::new(fresh().await)).await;
+    invalid_edit_lists_every_error_and_changes_nothing(Habits::new(fresh().await)).await;
+    cadence_of_an_existing_habit_cannot_change(Habits::new(fresh().await)).await;
+    editing_an_unknown_habit_or_version_is_rejected(Habits::new(fresh().await)).await;
 }
 
 fn p(d: u32) -> Period {
@@ -274,12 +285,148 @@ async fn habits_are_listed_oldest_first<P: Persistence>(h: Habits<P>) {
 
 async fn invalid_drafts_are_rejected_and_not_stored<P: Persistence>(h: Habits<P>) {
     let blank = h.save_habit(draft("   "), day(22)).await;
-    assert!(matches!(blank, Err(Error::Invalid(_))));
+    assert!(matches!(blank, Err(Error::Validation(_))));
     let mut no_elite = draft("Read");
     no_elite.versions.retain(|(l, _)| *l != Level::Elite);
     let r = h.save_habit(no_elite, day(22)).await;
-    assert!(matches!(r, Err(Error::Invalid(_))));
+    assert!(matches!(r, Err(Error::Validation(_))));
     assert!(h.window(Cadence::Daily, day(22)).await.unwrap().is_empty());
+}
+
+fn fields(e: Error) -> Vec<FormField> {
+    match e {
+        Error::Validation(errors) => errors.into_iter().map(|e| e.field).collect(),
+        other => panic!("expected validation errors, got {other:?}"),
+    }
+}
+
+async fn invalid_save_lists_every_error<P: Persistence>(h: Habits<P>) {
+    let mut bad = draft("  ");
+    bad.versions = vec![(Level::Mini, "   ".into()), (Level::Elite, "x".into())];
+    let e = h.save_habit(bad, day(22)).await.unwrap_err();
+    assert_eq!(
+        fields(e),
+        [
+            FormField::Title,
+            FormField::Versions(Level::Mini),
+            FormField::Versions(Level::Plus)
+        ]
+    );
+}
+
+async fn only_daily_habits_can_be_created_for_now<P: Persistence>(h: Habits<P>) {
+    let mut weekly = draft("Read");
+    weekly.cadence = Cadence::Weekly;
+    let e = h.save_habit(weekly, day(22)).await.unwrap_err();
+    assert_eq!(fields(e), [FormField::Cadence]);
+    assert!(h.window(Cadence::Weekly, day(22)).await.unwrap().is_empty());
+}
+
+async fn why_what_if_not_are_stored_trimmed<P: Persistence>(h: Habits<P>) {
+    let mut d = draft("Read");
+    d.why = " calm ".into();
+    d.what = "a page".into();
+    d.if_not = " ".into();
+    let saved = h.save_habit(d, day(22)).await.unwrap();
+    let w = h.window(Cadence::Daily, day(22)).await.unwrap();
+    assert_eq!(w[0].habit, saved);
+    assert_eq!(
+        (
+            saved.why.as_str(),
+            saved.what.as_str(),
+            saved.if_not.as_str()
+        ),
+        ("calm", "a page", "")
+    );
+}
+
+async fn editing_text_keeps_version_ids<P: Persistence>(h: Habits<P>) {
+    let saved = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    let mut edit = HabitEdit::from_habit(&saved);
+    edit.title = " Read more ".into();
+    edit.why = "focus".into();
+    edit.versions[1].text = "20 pages".into();
+    let updated = h.update_habit(edit).await.unwrap();
+    assert_eq!(updated.title, "Read more");
+    assert_eq!(updated.why, "focus");
+    let ids = |hb: &crate::Habit| hb.versions.iter().map(|v| v.id).collect::<Vec<_>>();
+    assert_eq!(ids(&updated), ids(&saved));
+    assert_eq!(updated.versions[1].text, "20 pages");
+    assert_eq!(updated.versions[0].text, "1 page");
+    let w = h.window(Cadence::Daily, day(22)).await.unwrap();
+    assert_eq!(w[0].habit, updated);
+    assert_eq!(updated.created, saved.created);
+}
+
+async fn editing_can_add_a_version_to_a_level<P: Persistence>(h: Habits<P>) {
+    let saved = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    let mut edit = HabitEdit::from_habit(&saved);
+    edit.versions.push(VersionEdit {
+        id: None,
+        level: Level::Mini,
+        text: " one paragraph ".into(),
+    });
+    edit.versions.push(VersionEdit {
+        id: None,
+        level: Level::Plus,
+        text: "  ".into(),
+    });
+    let updated = h.update_habit(edit).await.unwrap();
+    assert_eq!(updated.versions.len(), 4);
+    let added = &updated.versions[3];
+    assert_eq!(
+        (added.level, added.text.as_str()),
+        (Level::Mini, "one paragraph")
+    );
+    assert!(saved.versions.iter().all(|v| v.id != added.id));
+    assert_eq!(updated.versions[..3], saved.versions[..]);
+}
+
+async fn invalid_edit_lists_every_error_and_changes_nothing<P: Persistence>(h: Habits<P>) {
+    let saved = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    let mut edit = HabitEdit::from_habit(&saved);
+    edit.title = " ".into();
+    edit.versions[0].text = " ".into();
+    edit.versions[2].text = "".into();
+    let e = h.update_habit(edit).await.unwrap_err();
+    assert_eq!(
+        fields(e),
+        [
+            FormField::Title,
+            FormField::Versions(Level::Mini),
+            FormField::Versions(Level::Elite)
+        ]
+    );
+    let w = h.window(Cadence::Daily, day(22)).await.unwrap();
+    assert_eq!(w[0].habit, saved);
+}
+
+async fn cadence_of_an_existing_habit_cannot_change<P: Persistence>(h: Habits<P>) {
+    let saved = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    let mut edit = HabitEdit::from_habit(&saved);
+    edit.title = "Renamed".into();
+    edit.cadence = Cadence::Weekly;
+    let e = h.update_habit(edit).await.unwrap_err();
+    assert_eq!(fields(e), [FormField::Cadence]);
+    let w = h.window(Cadence::Daily, day(22)).await.unwrap();
+    assert_eq!(w[0].habit.title, "Read");
+}
+
+async fn editing_an_unknown_habit_or_version_is_rejected<P: Persistence>(h: Habits<P>) {
+    let saved = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    let mut ghost = HabitEdit::from_habit(&saved);
+    ghost.id = HabitId(999);
+    assert!(matches!(
+        h.update_habit(ghost).await,
+        Err(Error::Invalid(_))
+    ));
+    let other = h.save_habit(draft("Other"), day(22)).await.unwrap();
+    let mut foreign = HabitEdit::from_habit(&saved);
+    foreign.versions[0].id = Some(other.versions[0].id);
+    assert!(matches!(
+        h.update_habit(foreign).await,
+        Err(Error::Invalid(_))
+    ));
 }
 
 #[cfg(test)]

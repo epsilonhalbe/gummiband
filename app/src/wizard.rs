@@ -1,0 +1,276 @@
+//! The 3-step habit wizard: Basics, Cadence, Versions. Creates a habit, or
+//! edits one when `habit` is given. All rules live in the core facade; this
+//! only collects input and jumps to the earliest step with an error.
+
+use dioxus::prelude::*;
+use gummiband_core::{
+    Cadence, Error, FormError, Habit, HabitDraft, HabitEdit, Level, Step, VersionEdit,
+    earliest_step,
+};
+
+use crate::{Store, today};
+
+const STEPS: [Step; 3] = [Step::Basics, Step::Cadence, Step::Versions];
+
+fn step_number(step: Step) -> usize {
+    match step {
+        Step::Basics => 1,
+        Step::Cadence => 2,
+        Step::Versions => 3,
+    }
+}
+
+fn step_label(step: Step) -> &'static str {
+    match step {
+        Step::Basics => "Basics",
+        Step::Cadence => "Cadence",
+        Step::Versions => "Versions",
+    }
+}
+
+fn next(step: Step) -> Step {
+    match step {
+        Step::Basics => Step::Cadence,
+        _ => Step::Versions,
+    }
+}
+
+fn previous(step: Step) -> Step {
+    match step {
+        Step::Versions => Step::Cadence,
+        _ => Step::Basics,
+    }
+}
+
+fn level_label(level: Level) -> &'static str {
+    match level {
+        Level::Mini => "Mini",
+        Level::Plus => "Plus",
+        Level::Elite => "Elite",
+    }
+}
+
+fn cadence_label(cadence: Cadence) -> &'static str {
+    match cadence {
+        Cadence::Daily => "Daily",
+        Cadence::Weekly => "Weekly",
+        Cadence::Monthly => "Monthly",
+    }
+}
+
+#[component]
+pub fn HabitWizard(store: Store, habit: Option<Habit>, on_close: EventHandler<bool>) -> Element {
+    let existing = habit.as_ref().map(HabitEdit::from_habit);
+    let editing_id = habit.as_ref().map(|h| h.id);
+    let is_edit = editing_id.is_some();
+
+    let mut step = use_signal(|| Step::Basics);
+    let mut title = use_signal(|| existing.as_ref().map_or(String::new(), |e| e.title.clone()));
+    let mut why = use_signal(|| existing.as_ref().map_or(String::new(), |e| e.why.clone()));
+    let mut what = use_signal(|| existing.as_ref().map_or(String::new(), |e| e.what.clone()));
+    let mut if_not = use_signal(|| {
+        existing
+            .as_ref()
+            .map_or(String::new(), |e| e.if_not.clone())
+    });
+    let mut cadence = use_signal(|| existing.as_ref().map_or(Cadence::Daily, |e| e.cadence));
+    let mut versions = use_signal(|| match &existing {
+        Some(e) => e.versions.clone(),
+        None => Level::ALL
+            .into_iter()
+            .map(|level| VersionEdit {
+                id: None,
+                level,
+                text: String::new(),
+            })
+            .collect(),
+    });
+    let mut errors = use_signal(Vec::<FormError>::new);
+    let mut failure = use_signal(|| None::<String>);
+
+    let save = move |_| {
+        let habits = store.0.clone();
+        spawn(async move {
+            let result = match editing_id {
+                Some(id) => {
+                    habits
+                        .update_habit(HabitEdit {
+                            id,
+                            title: title(),
+                            why: why(),
+                            what: what(),
+                            if_not: if_not(),
+                            cadence: cadence(),
+                            versions: versions(),
+                        })
+                        .await
+                }
+                None => {
+                    habits
+                        .save_habit(
+                            HabitDraft {
+                                title: title(),
+                                why: why(),
+                                what: what(),
+                                if_not: if_not(),
+                                cadence: cadence(),
+                                versions: versions()
+                                    .into_iter()
+                                    .map(|v| (v.level, v.text))
+                                    .collect(),
+                            },
+                            today(),
+                        )
+                        .await
+                }
+            };
+            match result {
+                Ok(_) => on_close.call(true),
+                Err(Error::Validation(list)) => {
+                    if let Some(first) = earliest_step(&list) {
+                        step.set(first);
+                    }
+                    failure.set(None);
+                    errors.set(list);
+                }
+                Err(other) => {
+                    errors.set(Vec::new());
+                    failure.set(Some(other.to_string()));
+                }
+            }
+        });
+    };
+
+    let current = step();
+    rsx! {
+        div { class: "card card-border bg-base-100 mb-4",
+            div { class: "card-body p-4 gap-3",
+                h2 { class: "card-title",
+                    if is_edit {
+                        "Edit habit"
+                    } else {
+                        "New habit"
+                    }
+                }
+                ul { class: "steps w-full",
+                    for s in STEPS {
+                        li {
+                            class: if step_number(s) <= step_number(current) { "step step-primary" } else { "step" },
+                            "{step_label(s)}"
+                        }
+                    }
+                }
+                if !errors().is_empty() {
+                    div { id: "errors", class: "alert alert-error",
+                        ul {
+                            for e in errors() {
+                                li { "{e.message}" }
+                            }
+                        }
+                    }
+                }
+                if let Some(f) = failure() {
+                    div { class: "alert alert-error", "{f}" }
+                }
+                match current {
+                    Step::Basics => rsx! {
+                        input {
+                            id: "title",
+                            class: "input w-full",
+                            placeholder: "Title",
+                            value: "{title}",
+                            oninput: move |e| title.set(e.value()),
+                        }
+                        textarea {
+                            id: "why",
+                            class: "textarea w-full",
+                            placeholder: "Why: what is this habit for?",
+                            value: "{why}",
+                            oninput: move |e| why.set(e.value()),
+                        }
+                        textarea {
+                            id: "what",
+                            class: "textarea w-full",
+                            placeholder: "What: what will you do?",
+                            value: "{what}",
+                            oninput: move |e| what.set(e.value()),
+                        }
+                        textarea {
+                            id: "if-not",
+                            class: "textarea w-full",
+                            placeholder: "If not: what happens when you skip?",
+                            value: "{if_not}",
+                            oninput: move |e| if_not.set(e.value()),
+                        }
+                    },
+                    Step::Cadence => rsx! {
+                        div { class: "flex flex-col gap-2",
+                            for c in [Cadence::Daily, Cadence::Weekly, Cadence::Monthly] {
+                                label { class: "flex items-center gap-2",
+                                    input {
+                                        r#type: "radio",
+                                        class: "radio",
+                                        name: "cadence",
+                                        id: "cadence-{c.as_str()}",
+                                        checked: cadence() == c,
+                                        disabled: is_edit,
+                                        onchange: move |_| cadence.set(c),
+                                    }
+                                    "{cadence_label(c)}"
+                                }
+                            }
+                        }
+                        if is_edit {
+                            p { class: "text-sm opacity-60", "The cadence is chosen once, when the habit is created." }
+                        } else {
+                            p { class: "text-sm opacity-60", "Only daily habits work yet; weekly and monthly are coming." }
+                        }
+                    },
+                    Step::Versions => rsx! {
+                        for level in Level::ALL {
+                            div { class: "flex flex-col gap-2",
+                                h3 { class: "font-semibold", "{level_label(level)}" }
+                                for (i , v) in versions().into_iter().enumerate().filter(|(_, v)| v.level == level) {
+                                    input {
+                                        key: "{level.as_str()}-{i}",
+                                        id: "version-{i}",
+                                        class: "input w-full",
+                                        placeholder: "{level_label(level)} version",
+                                        value: "{v.text}",
+                                        oninput: move |e| versions.write()[i].text = e.value(),
+                                    }
+                                }
+                                button {
+                                    class: "btn btn-sm self-start",
+                                    onclick: move |_| {
+                                        versions
+                                            .write()
+                                            .push(VersionEdit {
+                                                id: None,
+                                                level,
+                                                text: String::new(),
+                                            })
+                                    },
+                                    "Add {level_label(level)} version"
+                                }
+                            }
+                        }
+                    },
+                }
+                div { class: "card-actions justify-between",
+                    button { class: "btn", onclick: move |_| on_close.call(false), "Cancel" }
+                    div { class: "flex gap-2",
+                        if current != Step::Basics {
+                            button { class: "btn", onclick: move |_| step.set(previous(current)), "Back" }
+                        }
+                        if current == Step::Versions {
+                            button { class: "btn btn-primary", id: "save", onclick: save, "Save" }
+                        } else {
+                            button { class: "btn btn-primary", onclick: move |_| step.set(next(current)), "Next" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

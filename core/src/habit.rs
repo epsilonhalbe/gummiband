@@ -52,15 +52,79 @@ pub struct Version {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HabitDraft {
     pub title: String,
+    pub why: String,
+    pub what: String,
+    pub if_not: String,
     pub cadence: Cadence,
     /// Version texts; every level needs at least one.
     pub versions: Vec<(Level, String)>,
+}
+
+/// One version row in an edit. `id` is `None` for a version added in this edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionEdit {
+    pub id: Option<VersionId>,
+    pub level: Level,
+    pub text: String,
+}
+
+/// What the user submits when editing an existing habit. The cadence is only
+/// here so the facade can reject a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HabitEdit {
+    pub id: HabitId,
+    pub title: String,
+    pub why: String,
+    pub what: String,
+    pub if_not: String,
+    pub cadence: Cadence,
+    pub versions: Vec<VersionEdit>,
+}
+
+impl HabitEdit {
+    /// The form's starting point for editing `habit`: active versions only.
+    pub fn from_habit(habit: &Habit) -> HabitEdit {
+        HabitEdit {
+            id: habit.id,
+            title: habit.title.clone(),
+            why: habit.why.clone(),
+            what: habit.what.clone(),
+            if_not: habit.if_not.clone(),
+            cadence: habit.cadence,
+            versions: habit
+                .versions
+                .iter()
+                .filter(|v| !v.archived)
+                .map(|v| VersionEdit {
+                    id: Some(v.id),
+                    level: v.level,
+                    text: v.text.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A validated change ready to be stored. Versions are matched by id, so
+/// editing text never changes identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HabitUpdate {
+    pub id: HabitId,
+    pub title: String,
+    pub why: String,
+    pub what: String,
+    pub if_not: String,
+    pub edited: Vec<(VersionId, String)>,
+    pub added: Vec<(Level, String)>,
 }
 
 /// A validated habit ready to be stored, with its creation period fixed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewHabit {
     pub title: String,
+    pub why: String,
+    pub what: String,
+    pub if_not: String,
     pub cadence: Cadence,
     pub created: Period,
     pub versions: Vec<(Level, String)>,
@@ -70,6 +134,9 @@ pub struct NewHabit {
 pub struct Habit {
     pub id: HabitId,
     pub title: String,
+    pub why: String,
+    pub what: String,
+    pub if_not: String,
     pub cadence: Cadence,
     /// The period the habit starts in; earlier periods are gaps.
     pub created: Period,
