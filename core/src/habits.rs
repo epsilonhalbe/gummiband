@@ -333,9 +333,7 @@ impl<P: Persistence> Habits<P> {
         }
         // A new target is validated in the same pass, so every error is listed.
         let new_target = match &edit.target {
-            TargetChange::Set(draft) => {
-                checked_target(draft.clone(), tracker.is_some(), &mut errors)
-            }
+            TargetChange::Set(draft) => checked_target(*draft, tracker.is_some(), &mut errors),
             _ => None,
         };
         if !errors.is_empty() {
