@@ -62,7 +62,7 @@ fn ExportButtons() -> Element {
     let mut status = use_signal(String::new);
     rsx! {
         div { class: "mt-4 flex flex-col gap-2",
-            for kb in [1usize, 21, 76, 100, 500, 1000] {
+            for kb in [21usize, 76, 100, 300, 340, 500] {
                 button {
                     class: "btn btn-outline",
                     onclick: move |_| status.set(share(kb * 1000, false)),
