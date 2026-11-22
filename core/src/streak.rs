@@ -13,8 +13,33 @@ pub struct Streak {
 
 /// The streak after walking `states` from the oldest period to the newest.
 pub fn streak(states: impl IntoIterator<Item = PeriodState>) -> Streak {
-    let _ = states;
-    Streak::default()
+    let mut out = Streak::default();
+    // Consecutive misses so far; gaps, pending and future periods are skipped.
+    let mut misses = 0;
+    for state in states {
+        match state {
+            PeriodState::Done(_) => {
+                out = Streak {
+                    count: out.count + 1,
+                    at_risk: false,
+                };
+                misses = 0;
+            }
+            PeriodState::Missed => {
+                misses += 1;
+                out = if misses >= 2 {
+                    Streak::default()
+                } else {
+                    Streak {
+                        count: out.count,
+                        at_risk: out.count > 0,
+                    }
+                };
+            }
+            PeriodState::Pending | PeriodState::Future | PeriodState::Gap => {}
+        }
+    }
+    out
 }
 
 #[cfg(test)]
