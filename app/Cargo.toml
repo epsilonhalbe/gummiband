@@ -11,6 +11,10 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 
 [target.'cfg(target_os = "android")'.dependencies]
 robius-directories = "6.0.1"
+# JNI glue: manganis (same pin as dioxus) gives `with_activity`; jni 0.21 is
+# the version it uses, so the types match.
+manganis = "=0.7.10"
+jni = "0.21"
 
 [features]
 # No renderer by default so `cargo test` on the host stays light; dx enables
@@ -20,9 +24,3 @@ android = ["dioxus/mobile"]
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
-
-# JNI glue: manganis (same pin as dioxus) gives `with_activity`; jni 0.21 is
-# the version it uses, so the types match.
-[target.'cfg(target_os = "android")'.dependencies]
-manganis = "=0.7.10"
-jni = "0.21"
