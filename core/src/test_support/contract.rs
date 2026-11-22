@@ -5,7 +5,10 @@ use std::future::Future;
 
 use chrono::NaiveDate;
 
-use crate::{Cadence, Error, HabitDraft, HabitWindow, Habits, Level, PeriodState, Persistence};
+use crate::{
+    Cadence, CheckInError, Error, Habit, HabitDraft, HabitWindow, Habits, Level, Period,
+    PeriodState, Persistence,
+};
 
 fn day(d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 11, d).unwrap()
@@ -40,6 +43,175 @@ where
     saved_habit_keeps_title_and_versions(Habits::new(fresh().await)).await;
     habits_are_listed_oldest_first(Habits::new(fresh().await)).await;
     invalid_drafts_are_rejected_and_not_stored(Habits::new(fresh().await)).await;
+    check_in_marks_the_current_period_done(Habits::new(fresh().await)).await;
+    checking_in_again_replaces(Habits::new(fresh().await)).await;
+    clearing_returns_current_to_pending_and_past_to_missed(Habits::new(fresh().await)).await;
+    past_periods_can_be_backfilled(Habits::new(fresh().await)).await;
+    check_ins_belong_to_their_habit(Habits::new(fresh().await)).await;
+    check_ins_survive_a_later_today(Habits::new(fresh().await)).await;
+    future_periods_are_rejected(Habits::new(fresh().await)).await;
+    gaps_are_rejected(Habits::new(fresh().await)).await;
+    periods_outside_the_window_are_rejected(Habits::new(fresh().await)).await;
+    versions_must_exist_and_match_the_level(Habits::new(fresh().await)).await;
+}
+
+fn p(d: u32) -> Period {
+    Period::containing(Cadence::Daily, day(d))
+}
+
+fn version(h: &Habit, level: Level) -> crate::VersionId {
+    h.versions.iter().find(|v| v.level == level).unwrap().id
+}
+
+async fn state_of<P: Persistence>(h: &Habits<P>, today: u32, cell: usize) -> PeriodState {
+    h.window(Cadence::Daily, day(today)).await.unwrap()[0].cells[cell].state
+}
+
+fn refused(r: Result<impl std::fmt::Debug, Error>, why: CheckInError) {
+    assert_eq!(r.unwrap_err(), Error::CheckIn(why));
+}
+
+async fn check_in_marks_the_current_period_done<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    let v = version(&habit, Level::Plus);
+    h.check_in(habit.id, p(22), Level::Plus, v, day(22))
+        .await
+        .unwrap();
+    assert_eq!(state_of(&h, 22, 7).await, PeriodState::Done(Level::Plus));
+}
+
+async fn checking_in_again_replaces<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    let mini = version(&habit, Level::Mini);
+    let elite = version(&habit, Level::Elite);
+    h.check_in(habit.id, p(22), Level::Mini, mini, day(22))
+        .await
+        .unwrap();
+    h.check_in(habit.id, p(22), Level::Elite, elite, day(22))
+        .await
+        .unwrap();
+    assert_eq!(state_of(&h, 22, 7).await, PeriodState::Done(Level::Elite));
+}
+
+async fn clearing_returns_current_to_pending_and_past_to_missed<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(draft("Read"), day(10)).await.unwrap();
+    let v = version(&habit, Level::Mini);
+    h.check_in(habit.id, p(22), Level::Mini, v, day(22))
+        .await
+        .unwrap();
+    h.check_in(habit.id, p(20), Level::Mini, v, day(22))
+        .await
+        .unwrap();
+    h.clear(habit.id, p(22), day(22)).await.unwrap();
+    h.clear(habit.id, p(20), day(22)).await.unwrap();
+    assert_eq!(state_of(&h, 22, 7).await, PeriodState::Pending);
+    assert_eq!(state_of(&h, 22, 5).await, PeriodState::Missed);
+    // Clearing what was never checked in is harmless.
+    h.clear(habit.id, p(19), day(22)).await.unwrap();
+}
+
+async fn past_periods_can_be_backfilled<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(draft("Read"), day(10)).await.unwrap();
+    let v = version(&habit, Level::Elite);
+    // Missed -> done, today and seven periods back (the window's edge).
+    h.check_in(habit.id, p(15), Level::Elite, v, day(22))
+        .await
+        .unwrap();
+    h.check_in(habit.id, p(20), Level::Elite, v, day(22))
+        .await
+        .unwrap();
+    assert_eq!(state_of(&h, 22, 0).await, PeriodState::Done(Level::Elite));
+    assert_eq!(state_of(&h, 22, 5).await, PeriodState::Done(Level::Elite));
+    // Done -> changed.
+    let mini = version(&habit, Level::Mini);
+    h.check_in(habit.id, p(20), Level::Mini, mini, day(22))
+        .await
+        .unwrap();
+    assert_eq!(state_of(&h, 22, 5).await, PeriodState::Done(Level::Mini));
+}
+
+async fn check_ins_belong_to_their_habit<P: Persistence>(h: Habits<P>) {
+    let a = h.save_habit(draft("A"), day(22)).await.unwrap();
+    h.save_habit(draft("B"), day(22)).await.unwrap();
+    let v = version(&a, Level::Mini);
+    h.check_in(a.id, p(22), Level::Mini, v, day(22))
+        .await
+        .unwrap();
+    let w = h.window(Cadence::Daily, day(22)).await.unwrap();
+    assert_eq!(w[0].cells[7].state, PeriodState::Done(Level::Mini));
+    assert_eq!(w[1].cells[7].state, PeriodState::Pending);
+}
+
+async fn check_ins_survive_a_later_today<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    let v = version(&habit, Level::Plus);
+    h.check_in(habit.id, p(22), Level::Plus, v, day(22))
+        .await
+        .unwrap();
+    assert_eq!(state_of(&h, 24, 5).await, PeriodState::Done(Level::Plus));
+}
+
+async fn future_periods_are_rejected<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    let v = version(&habit, Level::Mini);
+    refused(
+        h.check_in(habit.id, p(23), Level::Mini, v, day(22)).await,
+        CheckInError::Future,
+    );
+    refused(
+        h.clear(habit.id, p(23), day(22)).await,
+        CheckInError::Future,
+    );
+    assert_eq!(state_of(&h, 22, 8).await, PeriodState::Future);
+}
+
+async fn gaps_are_rejected<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    let v = version(&habit, Level::Mini);
+    refused(
+        h.check_in(habit.id, p(21), Level::Mini, v, day(22)).await,
+        CheckInError::Gap,
+    );
+    refused(h.clear(habit.id, p(21), day(22)).await, CheckInError::Gap);
+    assert_eq!(state_of(&h, 22, 6).await, PeriodState::Gap);
+}
+
+async fn periods_outside_the_window_are_rejected<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(draft("Read"), day(1)).await.unwrap();
+    let v = version(&habit, Level::Mini);
+    let out = CheckInError::OutsideWindow;
+    refused(
+        h.check_in(habit.id, p(14), Level::Mini, v, day(22)).await,
+        out,
+    );
+    refused(h.clear(habit.id, p(14), day(22)).await, out);
+    // Beyond the future edge too: outside wins over future.
+    refused(
+        h.check_in(habit.id, p(30), Level::Mini, v, day(22)).await,
+        out,
+    );
+}
+
+async fn versions_must_exist_and_match_the_level<P: Persistence>(h: Habits<P>) {
+    let a = h.save_habit(draft("A"), day(22)).await.unwrap();
+    let b = h.save_habit(draft("B"), day(22)).await.unwrap();
+    let plus = version(&a, Level::Plus);
+    refused(
+        h.check_in(a.id, p(22), Level::Mini, plus, day(22)).await,
+        CheckInError::VersionLevelMismatch,
+    );
+    // Another habit's version is not this habit's.
+    let other = version(&b, Level::Mini);
+    refused(
+        h.check_in(a.id, p(22), Level::Mini, other, day(22)).await,
+        CheckInError::UnknownVersion,
+    );
+    let missing = crate::HabitId(999);
+    refused(
+        h.clear(missing, p(22), day(22)).await,
+        CheckInError::UnknownHabit,
+    );
+    assert_eq!(state_of(&h, 22, 7).await, PeriodState::Pending);
 }
 
 async fn creation_period_is_pending_and_earlier_periods_are_gaps<P: Persistence>(h: Habits<P>) {
