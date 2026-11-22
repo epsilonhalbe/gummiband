@@ -121,4 +121,23 @@ impl Persistence for MemoryPersistence {
         habit.history = history;
         Ok(habit.clone())
     }
+
+    async fn archive_version(
+        &self,
+        habit: HabitId,
+        version: VersionId,
+    ) -> Result<Habit, StorageError> {
+        let mut habits = self.habits.lock().unwrap();
+        let habit = habits
+            .iter_mut()
+            .find(|h| h.id == habit)
+            .ok_or_else(|| StorageError("no such habit".into()))?;
+        habit
+            .versions
+            .iter_mut()
+            .find(|v| v.id == version)
+            .ok_or_else(|| StorageError("no such version".into()))?
+            .archived = true;
+        Ok(habit.clone())
+    }
 }

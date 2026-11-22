@@ -158,6 +158,29 @@ pub fn HabitWizard(
         });
     });
 
+    // Delete archives a saved version at once; an unsaved one is just dropped.
+    let archive_store = store.clone();
+    let delete = use_callback(move |i: usize| {
+        let removed = versions.read()[i].id;
+        let Some(version) = removed else {
+            versions.write().remove(i);
+            failure.set(None);
+            return;
+        };
+        let (Some(habit_id), habits) = (editing_id, archive_store.0.clone()) else {
+            return;
+        };
+        spawn(async move {
+            match habits.archive_version(habit_id, version).await {
+                Ok(_) => {
+                    versions.write().retain(|v| v.id != Some(version));
+                    failure.set(None);
+                }
+                Err(e) => failure.set(Some(e.to_string())),
+            }
+        });
+    });
+
     let current = step();
     rsx! {
         div { class: "card card-border bg-base-100 mb-4",
@@ -244,13 +267,20 @@ pub fn HabitWizard(
                             div { class: "flex flex-col gap-2",
                                 h3 { class: "font-semibold", "{level_label(level)}" }
                                 for (i , v) in versions().into_iter().enumerate().filter(|(_, v)| v.level == level) {
-                                    input {
-                                        key: "{level.as_str()}-{i}",
-                                        id: "version-{i}",
-                                        class: "input w-full",
-                                        placeholder: "{level_label(level)} version",
-                                        value: "{v.text}",
-                                        oninput: move |e| versions.write()[i].text = e.value(),
+                                    div { key: "{level.as_str()}-{i}", class: "flex gap-2",
+                                        input {
+                                            id: "version-{i}",
+                                            class: "input w-full",
+                                            placeholder: "{level_label(level)} version",
+                                            value: "{v.text}",
+                                            oninput: move |e| versions.write()[i].text = e.value(),
+                                        }
+                                        button {
+                                            class: "btn btn-error btn-outline",
+                                            id: "delete-{i}",
+                                            onclick: move |_| delete.call(i),
+                                            "Delete"
+                                        }
                                     }
                                 }
                                 button {

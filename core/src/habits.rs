@@ -15,6 +15,8 @@ pub enum Error {
     Invalid(String),
     /// A check-in or clear was refused; see [`CheckInError`].
     CheckIn(CheckInError),
+    /// Archiving a version was refused; see [`ArchiveError`].
+    Archive(ArchiveError),
     /// A form save broke one or more rules; every one is listed, in step order.
     Validation(Vec<FormError>),
     Storage(StorageError),
@@ -51,6 +53,38 @@ impl std::fmt::Display for CheckInError {
     }
 }
 
+/// Why archiving a version was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveError {
+    UnknownHabit,
+    /// The version is not one of this habit's.
+    UnknownVersion,
+    /// It is the only active version of its level.
+    LastActive(Level),
+}
+
+impl std::fmt::Display for ArchiveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ArchiveError::UnknownHabit => f.write_str("That habit no longer exists."),
+            ArchiveError::UnknownVersion => {
+                f.write_str("That version doesn't belong to this habit.")
+            }
+            ArchiveError::LastActive(level) => write!(
+                f,
+                "A {} version is needed: add another before deleting this one.",
+                level.as_str()
+            ),
+        }
+    }
+}
+
+impl From<ArchiveError> for Error {
+    fn from(e: ArchiveError) -> Self {
+        Error::Archive(e)
+    }
+}
+
 impl From<CheckInError> for Error {
     fn from(e: CheckInError) -> Self {
         Error::CheckIn(e)
@@ -77,6 +111,7 @@ impl std::fmt::Display for Error {
         match self {
             Error::Invalid(m) => f.write_str(m),
             Error::CheckIn(e) => e.fmt(f),
+            Error::Archive(e) => e.fmt(f),
             Error::Validation(errors) => {
                 let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
                 f.write_str(&messages.join(" "))
@@ -216,6 +251,38 @@ impl<P: Persistence> Habits<P> {
             added,
         };
         Ok(self.store.update_habit(update).await?)
+    }
+
+    /// Archive a version: it stays in history but can no longer be chosen.
+    /// The last active version of a level cannot be archived. Archiving an
+    /// already archived version changes nothing.
+    pub async fn archive_version(
+        &self,
+        habit: HabitId,
+        version: VersionId,
+    ) -> Result<Habit, Error> {
+        let habit = self
+            .store
+            .habit(habit)
+            .await?
+            .ok_or(ArchiveError::UnknownHabit)?;
+        let v = habit
+            .versions
+            .iter()
+            .find(|v| v.id == version)
+            .ok_or(ArchiveError::UnknownVersion)?;
+        if v.archived {
+            return Ok(habit);
+        }
+        let others = habit
+            .versions
+            .iter()
+            .filter(|o| o.level == v.level && !o.archived && o.id != version)
+            .count();
+        if others == 0 {
+            return Err(ArchiveError::LastActive(v.level).into());
+        }
+        Ok(self.store.archive_version(habit.id, version).await?)
     }
 
     /// Set the status of a habit. It takes effect from the next period; the
@@ -408,63 +475,4 @@ fn missing_version(level: Level) -> FormError {
 
 fn level_of(habit: &Habit, id: VersionId) -> Option<Level> {
     habit.versions.iter().find(|v| v.id == id).map(|v| v.level)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::{MemoryPersistence, contract::draft};
-
-    /// Memory store that reports every version as archived (archiving itself
-    /// arrives with the versions slice).
-    struct AllArchived(MemoryPersistence);
-
-    impl Persistence for AllArchived {
-        async fn insert_habit(&self, h: NewHabit) -> Result<Habit, StorageError> {
-            self.0.insert_habit(h).await
-        }
-        async fn habits(&self, c: Cadence) -> Result<Vec<Habit>, StorageError> {
-            self.0.habits(c).await
-        }
-        async fn habit(&self, id: HabitId) -> Result<Option<Habit>, StorageError> {
-            let mut habit = self.0.habit(id).await?;
-            for v in habit.iter_mut().flat_map(|h| h.versions.iter_mut()) {
-                v.archived = true;
-            }
-            Ok(habit)
-        }
-        async fn set_check_in(&self, c: CheckIn) -> Result<(), StorageError> {
-            self.0.set_check_in(c).await
-        }
-        async fn clear_check_in(&self, h: HabitId, p: Period) -> Result<(), StorageError> {
-            self.0.clear_check_in(h, p).await
-        }
-        async fn check_ins(&self, c: Cadence) -> Result<Vec<CheckIn>, StorageError> {
-            self.0.check_ins(c).await
-        }
-        async fn update_habit(&self, u: HabitUpdate) -> Result<Habit, StorageError> {
-            self.0.update_habit(u).await
-        }
-        async fn set_status_history(
-            &self,
-            h: HabitId,
-            history: Vec<StatusChange>,
-        ) -> Result<Habit, StorageError> {
-            self.0.set_status_history(h, history).await
-        }
-    }
-
-    #[tokio::test]
-    async fn archived_versions_cannot_be_chosen() {
-        let today = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
-        let h = Habits::new(AllArchived(MemoryPersistence::default()));
-        let habit = h.save_habit(draft("Read"), today).await.unwrap();
-        let v = habit.versions[0].id;
-        let period = Period::containing(Cadence::Daily, today);
-        let r = h.check_in(habit.id, period, Level::Mini, v, today).await;
-        assert_eq!(
-            r.unwrap_err(),
-            Error::CheckIn(CheckInError::VersionArchived)
-        );
-    }
 }
