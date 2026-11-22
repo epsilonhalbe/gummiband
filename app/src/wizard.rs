@@ -59,7 +59,12 @@ fn cadence_label(cadence: Cadence) -> &'static str {
 }
 
 #[component]
-pub fn HabitWizard(store: Store, habit: Option<Habit>, on_close: EventHandler<bool>) -> Element {
+pub fn HabitWizard(
+    store: Store,
+    habit: Option<Habit>,
+    default_cadence: Cadence,
+    on_close: EventHandler<bool>,
+) -> Element {
     let existing = habit.as_ref().map(HabitEdit::from_habit);
     let editing_id = habit.as_ref().map(|h| h.id);
     let is_edit = editing_id.is_some();
@@ -73,7 +78,7 @@ pub fn HabitWizard(store: Store, habit: Option<Habit>, on_close: EventHandler<bo
             .as_ref()
             .map_or(String::new(), |e| e.if_not.clone())
     });
-    let mut cadence = use_signal(|| existing.as_ref().map_or(Cadence::Daily, |e| e.cadence));
+    let mut cadence = use_signal(|| existing.as_ref().map_or(default_cadence, |e| e.cadence));
     let mut versions = use_signal(|| match &existing {
         Some(e) => e.versions.clone(),
         None => Level::ALL
@@ -232,11 +237,7 @@ pub fn HabitWizard(store: Store, habit: Option<Habit>, on_close: EventHandler<bo
                                 }
                             }
                         }
-                        if is_edit {
-                            p { class: "text-sm opacity-60", "The cadence is chosen once, when the habit is created." }
-                        } else {
-                            p { class: "text-sm opacity-60", "Only daily habits work yet; weekly and monthly are coming." }
-                        }
+                        p { class: "text-sm opacity-60", "The cadence is chosen once, when the habit is created." }
                     },
                     Step::Versions => rsx! {
                         for level in Level::ALL {
