@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "exportedAt": "2026-11-21",
+  "appVersion": "0.1.0",
+  "habits": [
+    {
+      "id": "1",
+      "title": "Weigh in",
+      "why": "Stay honest",
+      "what": "Track my weight",
+      "ifNot": "I drift",
+      "cadence": "weekly",
+      "tracker": {
+        "name": "weight",
+        "unit": "kg",
+        "targets": [
+          {"from": "2026-W41", "direction": "atMost", "value": 100},
+          {"from": "2026-W45", "direction": "atMost", "value": 90},
+          {"from": "2026-W46", "direction": "atMost", "value": 80}
+        ]
+      },
+      "versions": [
+        {"id": "1", "level": "mini", "text": "Step on the scale", "archived": false},
+        {"id": "2", "level": "plus", "text": "Log it", "archived": false},
+        {"id": "3", "level": "elite", "text": "Log it and adjust the plan", "archived": true},
+        {"id": "4", "level": "elite", "text": "Weigh and plan", "archived": false}
+      ],
+      "statusHistory": [
+        {"status": "active", "from": "2026-W41"}
+      ],
+      "tracked": [
+        {"period": "2026-W41", "level": "mini", "version": "1", "value": 99.5},
+        {"period": "2026-W42", "level": null},
+        {"period": "2026-W43", "level": "plus", "version": "2", "value": 95},
+        {"period": "2026-W44", "level": "mini", "version": "1"},
+        {"period": "2026-W45", "level": "elite", "version": "3", "value": 91},
+        {"period": "2026-W46", "level": "plus", "version": "2", "value": 83.2},
+        {"period": "2026-W47", "level": "mini", "version": "1", "value": 82.6}
+      ]
+    }
+  ]
+}

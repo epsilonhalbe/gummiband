@@ -472,6 +472,18 @@ impl<P: Persistence> Habits<P> {
             .collect())
     }
 
+    /// The whole history as the JSON export document (PRD section 5).
+    pub async fn export(&self, today: NaiveDate, app_version: &str) -> Result<String, Error> {
+        let mut habits = Vec::new();
+        let mut check_ins = Vec::new();
+        for cadence in [Cadence::Daily, Cadence::Weekly, Cadence::Monthly] {
+            habits.extend(self.store.habits(cadence).await?);
+            check_ins.extend(self.store.check_ins(cadence).await?);
+        }
+        habits.sort_by_key(|h| h.id.0);
+        Ok(crate::export_json(today, app_version, &habits, &check_ins))
+    }
+
     /// The current streak of `habit` as of `today`, over its whole history.
     pub async fn streak(&self, habit: HabitId, today: NaiveDate) -> Result<Streak, Error> {
         let habit = self

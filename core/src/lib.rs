@@ -2,6 +2,7 @@
 //!
 //! The UI talks to [`Habits`] only. Storage hides behind [`Persistence`].
 
+mod export;
 mod form;
 mod habit;
 mod habits;
@@ -13,6 +14,7 @@ mod target;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
+pub use export::export_json;
 pub use form::{FormError, FormField, Step, earliest_step};
 pub use habit::{
     Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate, Level, NewHabit, PeriodState, Status,
