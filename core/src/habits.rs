@@ -329,6 +329,25 @@ impl<P: Persistence> Habits<P> {
     }
 }
 
+fn checked_title(raw: &str, errors: &mut Vec<FormError>) -> String {
+    let title = raw.trim().to_string();
+    if title.is_empty() {
+        errors.push(FormError::new(FormField::Title, "A habit needs a title."));
+    }
+    title
+}
+
+fn missing_version(level: Level) -> FormError {
+    FormError::new(
+        FormField::Versions(level),
+        format!("Add at least one {} version.", level.as_str()),
+    )
+}
+
+fn level_of(habit: &Habit, id: VersionId) -> Option<Level> {
+    habit.versions.iter().find(|v| v.id == id).map(|v| v.level)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,6 +380,9 @@ mod tests {
         async fn check_ins(&self, c: Cadence) -> Result<Vec<CheckIn>, StorageError> {
             self.0.check_ins(c).await
         }
+        async fn update_habit(&self, u: HabitUpdate) -> Result<Habit, StorageError> {
+            self.0.update_habit(u).await
+        }
     }
 
     #[tokio::test]
@@ -376,23 +398,4 @@ mod tests {
             Error::CheckIn(CheckInError::VersionArchived)
         );
     }
-}
-
-fn checked_title(raw: &str, errors: &mut Vec<FormError>) -> String {
-    let title = raw.trim().to_string();
-    if title.is_empty() {
-        errors.push(FormError::new(FormField::Title, "A habit needs a title."));
-    }
-    title
-}
-
-fn missing_version(level: Level) -> FormError {
-    FormError::new(
-        FormField::Versions(level),
-        format!("Add at least one {} version.", level.as_str()),
-    )
-}
-
-fn level_of(habit: &Habit, id: VersionId) -> Option<Level> {
-    habit.versions.iter().find(|v| v.id == id).map(|v| v.level)
 }
