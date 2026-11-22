@@ -1,8 +1,9 @@
 use chrono::NaiveDate;
 
 use crate::{
-    Cadence, Habit, HabitDraft, HabitId, Level, NewHabit, Period, PeriodState, Persistence,
-    StorageError, VersionId, WINDOW_FUTURE, WINDOW_PAST,
+    Cadence, FormError, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate, Level,
+    NewHabit, Period, PeriodState, Persistence, StorageError, VersionId, WINDOW_FUTURE,
+    WINDOW_PAST,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,6 +12,8 @@ pub enum Error {
     Invalid(String),
     /// A check-in or clear was refused; see [`CheckInError`].
     CheckIn(CheckInError),
+    /// A form save broke one or more rules; every one is listed, in step order.
+    Validation(Vec<FormError>),
     Storage(StorageError),
 }
 
@@ -70,6 +73,10 @@ impl std::fmt::Display for Error {
         match self {
             Error::Invalid(m) => f.write_str(m),
             Error::CheckIn(e) => e.fmt(f),
+            Error::Validation(errors) => {
+                let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
+                f.write_str(&messages.join(" "))
+            }
             Error::Storage(e) => e.fmt(f),
         }
     }
@@ -102,11 +109,16 @@ impl<P: Persistence> Habits<P> {
         Habits { store }
     }
 
-    /// Create a habit. It starts in the period containing `today`.
+    /// Create a habit. It starts in the period containing `today`. All rule
+    /// violations come back together as [`Error::Validation`].
     pub async fn save_habit(&self, draft: HabitDraft, today: NaiveDate) -> Result<Habit, Error> {
-        let title = draft.title.trim().to_string();
-        if title.is_empty() {
-            return Err(Error::Invalid("A habit needs a title.".into()));
+        let mut errors = Vec::new();
+        let title = checked_title(&draft.title, &mut errors);
+        if draft.cadence != Cadence::Daily {
+            errors.push(FormError::new(
+                FormField::Cadence,
+                "Only daily habits are available yet.",
+            ));
         }
         let versions: Vec<(Level, String)> = draft
             .versions
@@ -116,19 +128,96 @@ impl<P: Persistence> Habits<P> {
             .collect();
         for level in Level::ALL {
             if !versions.iter().any(|(l, _)| *l == level) {
-                return Err(Error::Invalid(format!(
-                    "Add at least one {} version.",
-                    level.as_str()
-                )));
+                errors.push(missing_version(level));
             }
+        }
+        if !errors.is_empty() {
+            errors.sort_by_key(|e| e.field.step());
+            return Err(Error::Validation(errors));
         }
         let habit = NewHabit {
             title,
+            why: draft.why.trim().to_string(),
+            what: draft.what.trim().to_string(),
+            if_not: draft.if_not.trim().to_string(),
             cadence: draft.cadence,
             created: Period::containing(draft.cadence, today),
             versions,
         };
         Ok(self.store.insert_habit(habit).await?)
+    }
+
+    /// Edit an existing habit. Text changes; versions keep their ids; the
+    /// cadence cannot change. Versions the edit leaves out are untouched.
+    pub async fn update_habit(&self, edit: HabitEdit) -> Result<Habit, Error> {
+        let habit = self
+            .store
+            .habit(edit.id)
+            .await?
+            .ok_or_else(|| Error::Invalid("That habit no longer exists.".into()))?;
+        let mut errors = Vec::new();
+        let title = checked_title(&edit.title, &mut errors);
+        if edit.cadence != habit.cadence {
+            errors.push(FormError::new(
+                FormField::Cadence,
+                "The cadence of an existing habit cannot be changed.",
+            ));
+        }
+        let mut edited: Vec<(VersionId, String)> = Vec::new();
+        let mut added: Vec<(Level, String)> = Vec::new();
+        for v in &edit.versions {
+            let text = v.text.trim().to_string();
+            match v.id {
+                Some(id) => {
+                    let known = habit
+                        .versions
+                        .iter()
+                        .any(|e| e.id == id && e.level == v.level && !e.archived);
+                    if !known {
+                        return Err(Error::Invalid(
+                            "That version does not belong to this habit.".into(),
+                        ));
+                    }
+                    if text.is_empty() {
+                        errors.push(FormError::new(
+                            FormField::Versions(v.level),
+                            format!("A {} version needs text.", v.level.as_str()),
+                        ));
+                    } else {
+                        edited.push((id, text));
+                    }
+                }
+                None if !text.is_empty() => added.push((v.level, text)),
+                None => {}
+            }
+        }
+        for level in Level::ALL {
+            let untouched = habit.versions.iter().any(|e| {
+                e.level == level && !e.archived && !edit.versions.iter().any(|v| v.id == Some(e.id))
+            });
+            let has_text = edited
+                .iter()
+                .any(|(id, _)| level_of(&habit, *id) == Some(level))
+                || added.iter().any(|(l, _)| *l == level);
+            let blank_existing = errors.iter().any(|e| e.field == FormField::Versions(level));
+            if !untouched && !has_text && !blank_existing {
+                errors.push(missing_version(level));
+            }
+        }
+        if !errors.is_empty() {
+            errors.sort_by_key(|e| e.field.step());
+            return Err(Error::Validation(errors));
+        }
+        let update = HabitUpdate {
+            id: habit.id,
+            title,
+            why: edit.why.trim().to_string(),
+            what: edit.what.trim().to_string(),
+            if_not: edit.if_not.trim().to_string(),
+            edited,
+            added,
+        };
+        Ok(self.store.update_habit(update).await?)
     }
 
     /// Every habit of `cadence` with the 15-period rolling window around `today`.
@@ -287,4 +376,23 @@ mod tests {
             Error::CheckIn(CheckInError::VersionArchived)
         );
     }
+}
+
+fn checked_title(raw: &str, errors: &mut Vec<FormError>) -> String {
+    let title = raw.trim().to_string();
+    if title.is_empty() {
+        errors.push(FormError::new(FormField::Title, "A habit needs a title."));
+    }
+    title
+}
+
+fn missing_version(level: Level) -> FormError {
+    FormError::new(
+        FormField::Versions(level),
+        format!("Add at least one {} version.", level.as_str()),
+    )
+}
+
+fn level_of(habit: &Habit, id: VersionId) -> Option<Level> {
+    habit.versions.iter().find(|v| v.id == id).map(|v| v.level)
 }

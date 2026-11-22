@@ -1,26 +1,32 @@
-use chrono::{Duration, NaiveDate};
+use chrono::{Datelike, Duration, Months, NaiveDate, Weekday};
 
 /// Periods before and after the current one in the rolling window.
 pub const WINDOW_PAST: i64 = 7;
 pub const WINDOW_FUTURE: i64 = 7;
 
-/// How often a habit recurs. Only daily exists so far; weekly and monthly
-/// add variants and arms in `Period`.
+/// How often a habit recurs. Weekly and monthly periods exist, but the facade
+/// only accepts daily habits until their strips are built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Cadence {
     Daily,
+    Weekly,
+    Monthly,
 }
 
 impl Cadence {
     pub fn as_str(self) -> &'static str {
         match self {
             Cadence::Daily => "daily",
+            Cadence::Weekly => "weekly",
+            Cadence::Monthly => "monthly",
         }
     }
 
     pub fn parse(s: &str) -> Option<Cadence> {
         match s {
             "daily" => Some(Cadence::Daily),
+            "weekly" => Some(Cadence::Weekly),
+            "monthly" => Some(Cadence::Monthly),
             _ => None,
         }
     }
@@ -40,6 +46,14 @@ impl Period {
             Cadence::Daily => Period {
                 cadence,
                 start: date,
+            },
+            Cadence::Weekly => Period {
+                cadence,
+                start: date.week(Weekday::Mon).first_day(),
+            },
+            Cadence::Monthly => Period {
+                cadence,
+                start: date.with_day(1).unwrap_or(date),
             },
         }
     }
@@ -63,17 +77,59 @@ impl Period {
                     .unwrap_or(self.start),
                 ..self
             },
+            Cadence::Weekly => Period {
+                start: self
+                    .start
+                    .checked_add_signed(Duration::weeks(n))
+                    .unwrap_or(self.start),
+                ..self
+            },
+            Cadence::Monthly => {
+                let months = Months::new(n.unsigned_abs().try_into().unwrap_or(0));
+                let moved = if n >= 0 {
+                    self.start.checked_add_months(months)
+                } else {
+                    self.start.checked_sub_months(months)
+                };
+                Period {
+                    start: moved.unwrap_or(self.start),
+                    ..self
+                }
+            }
         }
     }
 
-    /// Storage key: `YYYY-MM-DD` for daily.
+    /// Storage key: `YYYY-MM-DD` daily, `YYYY-Www` weekly, `YYYY-MM` monthly.
     pub fn key(self) -> String {
-        self.start.to_string()
+        match self.cadence {
+            Cadence::Daily => self.start.to_string(),
+            Cadence::Weekly => {
+                let w = self.start.iso_week();
+                format!("{}-W{:02}", w.year(), w.week())
+            }
+            Cadence::Monthly => format!("{}-{:02}", self.start.year(), self.start.month()),
+        }
     }
 
     pub fn from_key(cadence: Cadence, key: &str) -> Option<Period> {
         match cadence {
             Cadence::Daily => Some(Period::containing(cadence, key.parse().ok()?)),
+            Cadence::Weekly => {
+                let (year, week) = key.split_once("-W")?;
+                let start = NaiveDate::from_isoywd_opt(
+                    year.parse().ok()?,
+                    week.parse().ok()?,
+                    Weekday::Mon,
+                )?;
+                Some(Period::containing(cadence, start))
+            }
+            Cadence::Monthly => {
+                let start = {
+                    let (y, m) = key.split_once('-')?;
+                    NaiveDate::from_ymd_opt(y.parse().ok()?, m.parse().ok()?, 1)?
+                };
+                Some(Period::containing(cadence, start))
+            }
         }
     }
 
@@ -89,6 +145,26 @@ impl Period {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weekly_and_monthly_periods_start_on_monday_and_the_first() {
+        let w = Period::containing(Cadence::Weekly, d(2026, 11, 22));
+        assert_eq!(
+            (w.start(), w.key()),
+            (d(2026, 11, 16), "2026-W47".to_string())
+        );
+        assert_eq!(w.offset(-1).start(), d(2026, 11, 9));
+        let m = Period::containing(Cadence::Monthly, d(2026, 11, 22));
+        assert_eq!(
+            (m.start(), m.key()),
+            (d(2026, 11, 1), "2026-11".to_string())
+        );
+        assert_eq!(m.offset(2).start(), d(2027, 1, 1));
+        assert_eq!(m.offset(-11).start(), d(2025, 12, 1));
+        for p in [w, m] {
+            assert_eq!(Period::from_key(p.cadence(), &p.key()), Some(p));
+        }
+    }
 
     fn d(y: i32, m: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, day).unwrap()

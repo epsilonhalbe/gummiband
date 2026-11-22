@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 
 use crate::{
-    Cadence, CheckIn, Habit, HabitId, NewHabit, Period, Persistence, StorageError, Version,
-    VersionId,
+    Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, Persistence, StorageError,
+    Version, VersionId,
 };
 
 #[derive(Default)]
@@ -19,6 +19,9 @@ impl Persistence for MemoryPersistence {
         let habit = Habit {
             id,
             title: new.title,
+            why: new.why,
+            what: new.what,
+            if_not: new.if_not,
             cadence: new.cadence,
             created: new.created,
             versions: new
@@ -71,5 +74,33 @@ impl Persistence for MemoryPersistence {
             .filter(|c| c.period.cadence() == cadence)
             .cloned()
             .collect())
+    }
+
+    async fn update_habit(&self, update: HabitUpdate) -> Result<Habit, StorageError> {
+        let mut habits = self.habits.lock().unwrap();
+        let mut next_version = habits.iter().map(|h| h.versions.len()).sum::<usize>() as i64;
+        let habit = habits
+            .iter_mut()
+            .find(|h| h.id == update.id)
+            .ok_or_else(|| StorageError("no such habit".into()))?;
+        habit.title = update.title;
+        habit.why = update.why;
+        habit.what = update.what;
+        habit.if_not = update.if_not;
+        for (id, text) in update.edited {
+            if let Some(v) = habit.versions.iter_mut().find(|v| v.id == id) {
+                v.text = text;
+            }
+        }
+        for (level, text) in update.added {
+            next_version += 1;
+            habit.versions.push(Version {
+                id: VersionId(next_version),
+                level,
+                text,
+                archived: false,
+            });
+        }
+        Ok(habit.clone())
     }
 }
