@@ -7,6 +7,7 @@ mod habit;
 mod habits;
 mod period;
 mod persistence;
+mod streak;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -19,3 +20,4 @@ pub use habit::{
 pub use habits::{Cell, CheckIn, CheckInError, Error, HabitWindow, Habits};
 pub use period::{Cadence, Period, WINDOW_FUTURE, WINDOW_PAST};
 pub use persistence::{Persistence, StorageError};
+pub use streak::{Streak, streak};

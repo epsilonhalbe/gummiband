@@ -7,7 +7,7 @@ use chrono::NaiveDate;
 
 use crate::{
     Cadence, CheckInError, Error, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitWindow,
-    Habits, Level, Period, PeriodState, Persistence, VersionEdit,
+    Habits, Level, Period, PeriodState, Persistence, Streak, VersionEdit,
 };
 
 fn day(d: u32) -> NaiveDate {
@@ -64,6 +64,10 @@ where
     invalid_edit_lists_every_error_and_changes_nothing(Habits::new(fresh().await)).await;
     cadence_of_an_existing_habit_cannot_change(Habits::new(fresh().await)).await;
     editing_an_unknown_habit_or_version_is_rejected(Habits::new(fresh().await)).await;
+    streak_counts_the_whole_history_not_the_window(Habits::new(fresh().await)).await;
+    streak_tolerates_one_miss_and_resets_on_two(Habits::new(fresh().await)).await;
+    streaks_belong_to_their_habit(Habits::new(fresh().await)).await;
+    streak_of_an_unknown_habit_is_refused(Habits::new(fresh().await)).await;
 }
 
 fn p(d: u32) -> Period {
@@ -427,6 +431,87 @@ async fn editing_an_unknown_habit_or_version_is_rejected<P: Persistence>(h: Habi
         h.update_habit(foreign).await,
         Err(Error::Invalid(_))
     ));
+}
+
+/// Check in on every listed day, each as its own `today`.
+async fn check_in_days<P: Persistence>(h: &Habits<P>, habit: &Habit, days: &[u32]) {
+    let v = version(habit, Level::Mini);
+    for &d in days {
+        h.check_in(habit.id, p(d), Level::Mini, v, day(d))
+            .await
+            .unwrap();
+    }
+}
+
+async fn streak_counts_the_whole_history_not_the_window<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(draft("Read"), day(1)).await.unwrap();
+    let days: Vec<u32> = (1..=20).collect();
+    check_in_days(&h, &habit, &days).await;
+    // Day 21 is pending: 20 done periods, more than the 15-cell window.
+    let s = h.streak(habit.id, day(21)).await.unwrap();
+    assert_eq!(
+        s,
+        Streak {
+            count: 20,
+            at_risk: false
+        }
+    );
+}
+
+async fn streak_tolerates_one_miss_and_resets_on_two<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(draft("Read"), day(1)).await.unwrap();
+    check_in_days(&h, &habit, &[1, 2, 3]).await;
+    // Day 4 missed, day 5 pending.
+    let s = h.streak(habit.id, day(5)).await.unwrap();
+    assert_eq!(
+        s,
+        Streak {
+            count: 3,
+            at_risk: true
+        }
+    );
+    // Days 4 and 5 missed, day 6 pending.
+    let s = h.streak(habit.id, day(6)).await.unwrap();
+    assert_eq!(
+        s,
+        Streak {
+            count: 0,
+            at_risk: false
+        }
+    );
+    // A done day 6 starts over.
+    check_in_days(&h, &habit, &[6]).await;
+    let s = h.streak(habit.id, day(7)).await.unwrap();
+    assert_eq!(
+        s,
+        Streak {
+            count: 1,
+            at_risk: false
+        }
+    );
+}
+
+async fn streaks_belong_to_their_habit<P: Persistence>(h: Habits<P>) {
+    let a = h.save_habit(draft("A"), day(1)).await.unwrap();
+    let b = h.save_habit(draft("B"), day(1)).await.unwrap();
+    check_in_days(&h, &a, &[1, 2]).await;
+    let s = h.streak(b.id, day(3)).await.unwrap();
+    assert_eq!(s, Streak::default());
+    let s = h.streak(a.id, day(3)).await.unwrap();
+    assert_eq!(
+        s,
+        Streak {
+            count: 2,
+            at_risk: false
+        }
+    );
+}
+
+async fn streak_of_an_unknown_habit_is_refused<P: Persistence>(h: Habits<P>) {
+    refused(
+        h.streak(crate::HabitId(999), day(1)).await,
+        CheckInError::UnknownHabit,
+    );
 }
 
 #[cfg(test)]

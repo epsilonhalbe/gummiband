@@ -1,8 +1,11 @@
+use std::collections::HashMap;
+
 use chrono::NaiveDate;
 
+use crate::streak::streak;
 use crate::{
     Cadence, FormError, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate, Level,
-    NewHabit, Period, PeriodState, Persistence, StorageError, VersionId, WINDOW_FUTURE,
+    NewHabit, Period, PeriodState, Persistence, StorageError, Streak, VersionId, WINDOW_FUTURE,
     WINDOW_PAST,
 };
 
@@ -254,6 +257,26 @@ impl<P: Persistence> Habits<P> {
                 HabitWindow { habit, cells }
             })
             .collect())
+    }
+
+    /// The current streak of `habit` as of `today`, over its whole history.
+    pub async fn streak(&self, habit: HabitId, today: NaiveDate) -> Result<Streak, Error> {
+        let habit = self
+            .store
+            .habit(habit)
+            .await?
+            .ok_or(CheckInError::UnknownHabit)?;
+        let current = Period::containing(habit.cadence, today);
+        let check_ins = self.store.check_ins(habit.cadence).await?;
+        let done: HashMap<Period, Level> = check_ins
+            .iter()
+            .filter(|c| c.habit == habit.id)
+            .map(|c| (c.period, c.level))
+            .collect();
+        let states = std::iter::successors(Some(habit.created), |p| Some(p.offset(1)))
+            .take_while(|p| *p <= current)
+            .map(|p| habit.state_with(p, current, done.get(&p).copied()));
+        Ok(streak(states))
     }
 
     /// Log `period` as done at `level` with `version`, replacing any earlier
