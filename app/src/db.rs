@@ -362,6 +362,87 @@ mod tests {
         contract::run_all(|| async { SqlitePersistence::new(open_memory().await.unwrap()) }).await;
     }
 
+    /// Rows written by the daily-only schema (migrations 0001-0004) survive
+    /// the migration that opens the cadence check to weekly and monthly.
+    #[tokio::test]
+    async fn cadence_migration_keeps_existing_rows() {
+        let opts = SqliteConnectOptions::new()
+            .in_memory(true)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(opts)
+            .await
+            .unwrap();
+        let migrations = sqlx::migrate!("./migrations");
+        let (old, new): (Vec<_>, Vec<_>) = migrations.iter().partition(|m| m.version <= 4);
+        for m in &old {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(m.sql.as_str().to_string()))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        sqlx::raw_sql(
+            "INSERT INTO habit (id, title, cadence, created_period, why, what, if_not) \
+               VALUES (7, 'Read', 'daily', '2026-11-01', 'w', 'x', 'y'); \
+             INSERT INTO version (id, habit_id, level, text) VALUES (70, 7, 'mini', 'a'); \
+             INSERT INTO check_in (habit_id, period, level, version_id) \
+               VALUES (7, '2026-11-02', 'mini', 70); \
+             INSERT INTO status_change (habit_id, status, from_period) \
+               VALUES (7, 'abandoned', '2026-11-10');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(!new.is_empty(), "a migration after 0004 is expected");
+        for m in &new {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(m.sql.as_str().to_string()))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let row = sqlx::query(
+            "SELECT title, cadence, created_period, why, what, if_not FROM habit WHERE id = 7",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let got: Vec<String> = (0..6).map(|i| row.get(i)).collect();
+        assert_eq!(got, ["Read", "daily", "2026-11-01", "w", "x", "y"]);
+        for (table, n) in [("version", 1), ("check_in", 1), ("status_change", 1)] {
+            let c: i64 =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(c, n, "{table}");
+        }
+        let violations = sqlx::query("PRAGMA foreign_key_check")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(violations.is_empty());
+        for cadence in ["weekly", "monthly"] {
+            sqlx::query("INSERT INTO habit (title, cadence, created_period) VALUES ('x', ?, 'k')")
+                .bind(cadence)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let bad = sqlx::query(
+            "INSERT INTO habit (title, cadence, created_period) VALUES ('x', 'hourly', 'k')",
+        )
+        .execute(&pool)
+        .await;
+        assert!(bad.is_err());
+        // The id sequence continues after the preserved row.
+        let id: i64 = sqlx::query_scalar("SELECT max(id) FROM habit")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(id > 7);
+    }
+
     #[tokio::test]
     async fn habits_survive_reopening_a_file() {
         let dir = std::env::temp_dir().join(format!("gb-test-{}", std::process::id()));
