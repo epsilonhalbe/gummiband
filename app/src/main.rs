@@ -8,6 +8,7 @@ use gummiband_core::{
 
 mod check_in;
 mod db;
+mod streak;
 mod wizard;
 
 // Dead code on the host until slice #25 wires the exporter into the UI.
@@ -142,7 +143,14 @@ fn HabitCard(
         div { class: "card card-border bg-base-100 mb-4",
             div { class: "card-body p-4",
                 div { class: "flex items-center justify-between",
-                    h2 { class: "card-title", "{window.habit.title}" }
+                    h2 { class: "card-title",
+                        "{window.habit.title}"
+                        streak::StreakBadge {
+                            store: store.clone(),
+                            habit: window.habit.id,
+                            cells: window.cells.clone(),
+                        }
+                    }
                     button {
                         class: "btn btn-ghost btn-sm",
                         aria_label: "Edit habit",

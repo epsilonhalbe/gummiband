@@ -524,3 +524,14 @@ async fn streak_of_an_unknown_habit_is_refused<P: Persistence>(h: Habits<P>) {
         CheckInError::UnknownHabit,
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::MemoryPersistence;
+
+    #[tokio::test]
+    async fn memory_fake_satisfies_the_contract() {
+        run_all(|| async { MemoryPersistence::default() }).await;
+    }
+}
