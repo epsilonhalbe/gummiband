@@ -48,6 +48,13 @@ pub struct Version {
     pub archived: bool,
 }
 
+/// What a habit records alongside check-ins, such as "Weight" in "kg".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tracker {
+    pub name: String,
+    pub unit: String,
+}
+
 /// What the user fills in to create a habit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HabitDraft {
@@ -56,6 +63,7 @@ pub struct HabitDraft {
     pub what: String,
     pub if_not: String,
     pub cadence: Cadence,
+    pub tracker: Option<Tracker>,
     /// Version texts; every level needs at least one.
     pub versions: Vec<(Level, String)>,
 }
@@ -78,6 +86,7 @@ pub struct HabitEdit {
     pub what: String,
     pub if_not: String,
     pub cadence: Cadence,
+    pub tracker: Option<Tracker>,
     pub versions: Vec<VersionEdit>,
 }
 
@@ -91,6 +100,7 @@ impl HabitEdit {
             what: habit.what.clone(),
             if_not: habit.if_not.clone(),
             cadence: habit.cadence,
+            tracker: habit.tracker.clone(),
             versions: habit
                 .versions
                 .iter()
@@ -114,6 +124,8 @@ pub struct HabitUpdate {
     pub why: String,
     pub what: String,
     pub if_not: String,
+    /// The tracker after the update; `None` removes it.
+    pub tracker: Option<Tracker>,
     pub edited: Vec<(VersionId, String)>,
     pub added: Vec<(Level, String)>,
 }
@@ -127,6 +139,7 @@ pub struct NewHabit {
     pub if_not: String,
     pub cadence: Cadence,
     pub created: Period,
+    pub tracker: Option<Tracker>,
     pub versions: Vec<(Level, String)>,
 }
 
@@ -175,6 +188,7 @@ pub struct Habit {
     pub cadence: Cadence,
     /// The period the habit starts in; earlier periods are gaps.
     pub created: Period,
+    pub tracker: Option<Tracker>,
     pub versions: Vec<Version>,
     /// Status entries, oldest first. The first is `Active` from `created`;
     /// later ones are in force from their period on.
