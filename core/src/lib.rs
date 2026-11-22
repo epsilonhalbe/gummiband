@@ -1,20 +1,16 @@
 //! Pure domain logic for gummiband: no IO, no Dioxus.
+//!
+//! The UI talks to [`Habits`] only. Storage hides behind [`Persistence`].
 
-use chrono::NaiveDate;
+mod habit;
+mod habits;
+mod period;
+mod persistence;
 
-/// Placeholder that proves the host test setup works.
-pub fn is_same_day(a: NaiveDate, b: NaiveDate) -> bool {
-    a == b
-}
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn same_day_compares_dates() {
-        let d = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
-        assert!(is_same_day(d, d));
-        assert!(!is_same_day(d, d.succ_opt().unwrap()));
-    }
-}
+pub use habit::{Habit, HabitDraft, HabitId, Level, NewHabit, PeriodState, Version, VersionId};
+pub use habits::{Cell, Error, HabitWindow, Habits};
+pub use period::{Cadence, Period, WINDOW_FUTURE, WINDOW_PAST};
+pub use persistence::{Persistence, StorageError};
