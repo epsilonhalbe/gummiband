@@ -6,3 +6,11 @@ publish.workspace = true
 
 [dependencies]
 chrono = { version = "0.4", default-features = false }
+
+[features]
+# In-memory Persistence fake and the shared contract suite, so the app crate
+# can run the same tests against its sqlx adapter.
+test-support = []
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt"] }
