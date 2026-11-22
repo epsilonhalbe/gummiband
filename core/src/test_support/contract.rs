@@ -101,6 +101,8 @@ where
     the_last_active_version_of_a_level_cannot_be_archived(Habits::new(fresh().await)).await;
     archived_versions_are_rejected_for_new_and_backfilled_check_ins(Habits::new(fresh().await))
         .await;
+    a_check_in_keeps_its_archived_version_when_only_the_value_changes(Habits::new(fresh().await))
+        .await;
     archiving_needs_a_known_habit_and_version(Habits::new(fresh().await)).await;
     a_value_is_stored_with_its_check_in(Habits::new(fresh().await)).await;
     logging_again_replaces_the_value(Habits::new(fresh().await)).await;
@@ -688,12 +690,7 @@ async fn archived_versions_are_rejected_for_new_and_backfilled_check_ins<P: Pers
     h.archive_version(habit.id, first).await.unwrap();
     // The existing check-in stays.
     assert_eq!(state_of(&h, 22, 7).await, PeriodState::Done(Level::Mini));
-    // Neither today, nor a backfill, nor a fresh period can choose it.
-    refused(
-        h.check_in(habit.id, p(22), Level::Mini, first, day(22))
-            .await,
-        CheckInError::VersionArchived,
-    );
+    // A backfill or a fresh period cannot choose it.
     refused(
         h.check_in(habit.id, p(20), Level::Mini, first, day(22))
             .await,
@@ -702,6 +699,44 @@ async fn archived_versions_are_rejected_for_new_and_backfilled_check_ins<P: Pers
     h.check_in(habit.id, p(20), Level::Mini, second, day(22))
         .await
         .unwrap();
+}
+
+async fn a_check_in_keeps_its_archived_version_when_only_the_value_changes<P: Persistence>(
+    h: Habits<P>,
+) {
+    let saved = h.save_habit(tracked("Weigh"), day(18)).await.unwrap();
+    let mut edit = HabitEdit::from_habit(&saved);
+    edit.versions.push(VersionEdit {
+        id: None,
+        level: Level::Mini,
+        text: "one page".into(),
+    });
+    let habit = h.update_habit(edit, day(22)).await.unwrap();
+    let first = version(&saved, Level::Mini);
+    let second = habit.versions.last().unwrap().id;
+    h.check_in_valued(habit.id, p(22), Level::Mini, first, Some(80.0), day(22))
+        .await
+        .unwrap();
+    h.archive_version(habit.id, first).await.unwrap();
+    // Correcting the value keeps the stored (now archived) version.
+    h.check_in_valued(habit.id, p(22), Level::Mini, first, Some(81.5), day(22))
+        .await
+        .unwrap();
+    assert_eq!(value_at(&h, 22).await, Some(81.5));
+    // Only that exact version for that exact period is exempt.
+    refused(
+        h.check_in_valued(habit.id, p(21), Level::Mini, first, Some(81.5), day(22))
+            .await,
+        CheckInError::VersionArchived,
+    );
+    h.check_in_valued(habit.id, p(22), Level::Mini, second, Some(81.5), day(22))
+        .await
+        .unwrap();
+    refused(
+        h.check_in_valued(habit.id, p(22), Level::Mini, first, Some(81.5), day(22))
+            .await,
+        CheckInError::VersionArchived,
+    );
 }
 
 async fn archiving_needs_a_known_habit_and_version<P: Persistence>(h: Habits<P>) {

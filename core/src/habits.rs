@@ -591,7 +591,15 @@ impl<P: Persistence> Habits<P> {
         if v.level != level {
             return Err(CheckInError::VersionLevelMismatch.into());
         }
-        if v.archived {
+        // An archived version cannot be newly chosen, but the check-in that
+        // already uses it may be corrected (value, same version).
+        let stored = self
+            .store
+            .check_ins(habit.cadence)
+            .await?
+            .into_iter()
+            .any(|c| c.habit == habit.id && c.period == period && c.version == version);
+        if v.archived && !stored {
             return Err(CheckInError::VersionArchived.into());
         }
         if let Some(value) = value {
