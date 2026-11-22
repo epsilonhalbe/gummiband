@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use chrono::{Datelike, NaiveDate, Weekday};
+use chrono::NaiveDate;
 use dioxus::prelude::*;
 use gummiband_core::{
     Cadence, Cell, Habit, HabitWindow, Habits, Level, Period, PeriodState, Status, WINDOW_PAST,
@@ -8,6 +8,7 @@ use gummiband_core::{
 
 mod check_in;
 mod db;
+mod labels;
 mod streak;
 mod wizard;
 
@@ -17,6 +18,12 @@ mod export;
 
 use db::SqlitePersistence;
 use wizard::HabitWizard;
+
+const TABS: [(Cadence, &str); 3] = [
+    (Cadence::Daily, "Daily"),
+    (Cadence::Weekly, "Weekly"),
+    (Cadence::Monthly, "Monthly"),
+];
 
 const APP_CSS: Asset = asset!("/assets/app.css");
 
@@ -66,33 +73,44 @@ fn HabitsScreen(store: Store) -> Element {
     let mut creating = use_signal(|| false);
     let mut editing = use_signal(|| None::<Habit>);
     let mut refresh = use_signal(|| 0u32);
+    let mut tab = use_signal(|| Cadence::Daily);
     let ended = use_resource({
         let store = store.clone();
         move || {
             refresh();
+            let cadence = tab();
             let habits = store.0.clone();
-            async move { habits.ended(Cadence::Daily).await }
+            async move { habits.ended(cadence).await }
         }
     });
     let windows = use_resource({
         let store = store.clone();
         move || {
             refresh();
+            let cadence = tab();
             let habits = store.0.clone();
-            async move { habits.window(Cadence::Daily, today()).await }
+            async move { habits.window(cadence, today()).await }
         }
     });
     rsx! {
         div { role: "tablist", class: "tabs tabs-border mb-4",
-            button { role: "tab", class: "tab tab-active", "Daily" }
-            button { role: "tab", class: "tab tab-disabled", "Weekly" }
-            button { role: "tab", class: "tab tab-disabled", "Monthly" }
+            for (c , name) in TABS {
+                button {
+                    key: "{name}",
+                    role: "tab",
+                    id: "tab-{c.as_str()}",
+                    class: if tab() == c { "tab tab-active" } else { "tab" },
+                    aria_selected: tab() == c,
+                    onclick: move |_| tab.set(c),
+                    "{name}"
+                }
+            }
         }
         match &*windows.read() {
             None => rsx! { span { class: "loading loading-spinner" } },
             Some(Err(e)) => rsx! { div { class: "alert alert-error", "{e}" } },
             Some(Ok(list)) if list.is_empty() => rsx! {
-                p { class: "opacity-60", "No habits yet. Tap + to create one." }
+                p { class: "opacity-60", "No {tab().as_str()} habits yet. Tap + to create one." }
             },
             Some(Ok(list)) => rsx! {
                 for w in list.iter() {
@@ -125,6 +143,7 @@ fn HabitsScreen(store: Store) -> Element {
             HabitWizard {
                 store: store.clone(),
                 habit: editing(),
+                default_cadence: tab(),
                 on_close: move |saved: bool| {
                     creating.set(false);
                     editing.set(None);
@@ -238,9 +257,7 @@ fn HabitCard(
 
 #[component]
 fn CellView(cell: Cell, is_today: bool, on_select: EventHandler<Period>) -> Element {
-    let date = cell.period.start();
-    let letter = day_letter(date.weekday());
-    let day = date.day();
+    let (top, bottom) = labels::cell_labels(cell.period);
     let (symbol, tone) = symbol(cell.state);
     let ring = if is_today {
         "border-primary border-2"
@@ -249,28 +266,16 @@ fn CellView(cell: Cell, is_today: bool, on_select: EventHandler<Period>) -> Elem
     };
     rsx! {
         div {
-            class: "flex w-11 shrink-0 cursor-pointer flex-col items-center",
+            class: "flex w-14 shrink-0 cursor-pointer flex-col items-center",
             id: "cell-{cell.period.key()}",
             onclick: move |_| on_select.call(cell.period),
             "data-today": is_today.then_some("true"),
-            span { class: "text-xs opacity-60", "{letter}" }
-            span { class: "text-xs", "{day}" }
+            span { class: "text-xs opacity-60", "{top}" }
+            span { class: "whitespace-nowrap text-xs", "{bottom}" }
             div { class: "mt-1 flex h-9 w-9 items-center justify-center rounded border {ring} {tone}",
                 "{symbol}"
             }
         }
-    }
-}
-
-fn day_letter(w: Weekday) -> &'static str {
-    match w {
-        Weekday::Mon => "M",
-        Weekday::Tue => "T",
-        Weekday::Wed => "W",
-        Weekday::Thu => "T",
-        Weekday::Fri => "F",
-        Weekday::Sat => "S",
-        Weekday::Sun => "S",
     }
 }
 

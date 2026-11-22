@@ -29,6 +29,15 @@ pub fn draft(title: &str) -> HabitDraft {
     }
 }
 
+const CADENCES: [Cadence; 3] = [Cadence::Daily, Cadence::Weekly, Cadence::Monthly];
+
+fn draft_of(cadence: Cadence, title: &str) -> HabitDraft {
+    HabitDraft {
+        cadence,
+        ..draft(title)
+    }
+}
+
 fn states(w: &HabitWindow) -> Vec<PeriodState> {
     w.cells.iter().map(|c| c.state).collect()
 }
@@ -57,7 +66,10 @@ where
     periods_outside_the_window_are_rejected(Habits::new(fresh().await)).await;
     versions_must_exist_and_match_the_level(Habits::new(fresh().await)).await;
     invalid_save_lists_every_error(Habits::new(fresh().await)).await;
-    only_daily_habits_can_be_created_for_now(Habits::new(fresh().await)).await;
+    cadences_are_independent_lists(Habits::new(fresh().await)).await;
+    weekly_window_labels_follow_iso_weeks_across_the_year_end(Habits::new(fresh().await)).await;
+    every_cadence_checks_in_backfills_and_clears(Habits::new(fresh().await)).await;
+    every_cadence_ends_and_lists_its_own_ended_habits(Habits::new(fresh().await)).await;
     why_what_if_not_are_stored_trimmed(Habits::new(fresh().await)).await;
     editing_text_keeps_version_ids(Habits::new(fresh().await)).await;
     editing_can_add_a_version_to_a_level(Habits::new(fresh().await)).await;
@@ -328,12 +340,117 @@ async fn invalid_save_lists_every_error<P: Persistence>(h: Habits<P>) {
     );
 }
 
-async fn only_daily_habits_can_be_created_for_now<P: Persistence>(h: Habits<P>) {
-    let mut weekly = draft("Read");
-    weekly.cadence = Cadence::Weekly;
-    let e = h.save_habit(weekly, day(22)).await.unwrap_err();
-    assert_eq!(fields(e), [FormField::Cadence]);
-    assert!(h.window(Cadence::Weekly, day(22)).await.unwrap().is_empty());
+async fn cadences_are_independent_lists<P: Persistence>(h: Habits<P>) {
+    for c in CADENCES {
+        h.save_habit(draft_of(c, "Read"), day(22)).await.unwrap();
+    }
+    for c in CADENCES {
+        let w = h.window(c, day(22)).await.unwrap();
+        assert_eq!(w.len(), 1, "{c:?}");
+        assert_eq!(w[0].habit.cadence, c);
+        assert_eq!(w[0].cells.len(), 15);
+        assert_eq!(w[0].cells[7].period, Period::containing(c, day(22)));
+    }
+}
+
+async fn weekly_window_labels_follow_iso_weeks_across_the_year_end<P: Persistence>(h: Habits<P>) {
+    let new_year_eve = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+    h.save_habit(draft_of(Cadence::Weekly, "Read"), new_year_eve)
+        .await
+        .unwrap();
+    let w = h.window(Cadence::Weekly, new_year_eve).await.unwrap();
+    let keys: Vec<String> = w[0].cells.iter().map(|c| c.period.key()).collect();
+    assert_eq!(keys[7], "2026-W53");
+    assert_eq!(keys[8], "2027-W01");
+    assert_eq!(w[0].cells[7].state, PeriodState::Pending);
+    assert_eq!(w[0].cells[8].state, PeriodState::Future);
+}
+
+async fn every_cadence_checks_in_backfills_and_clears<P: Persistence>(h: Habits<P>) {
+    for c in CADENCES {
+        let today = day(22);
+        let current = Period::containing(c, today);
+        // Created three periods ago.
+        let created = current.offset(-3);
+        let habit = h
+            .save_habit(draft_of(c, "Read"), created.start())
+            .await
+            .unwrap();
+        let mini = version(&habit, Level::Mini);
+        let elite = version(&habit, Level::Elite);
+        let cell = |w: &[HabitWindow], n: i64| w[0].cells[(7 + n) as usize].clone();
+        let win = || async { h.window(c, today).await.unwrap() };
+
+        let w = win().await;
+        assert_eq!(cell(&w, -4).state, PeriodState::Gap, "{c:?}");
+        assert_eq!(cell(&w, -3).state, PeriodState::Missed, "{c:?}");
+        assert_eq!(cell(&w, 0).state, PeriodState::Pending, "{c:?}");
+        assert_eq!(cell(&w, 1).state, PeriodState::Future, "{c:?}");
+
+        h.check_in(habit.id, current, Level::Mini, mini, today)
+            .await
+            .unwrap();
+        h.check_in(habit.id, current.offset(-2), Level::Elite, elite, today)
+            .await
+            .unwrap();
+        let w = win().await;
+        assert_eq!(cell(&w, 0).state, PeriodState::Done(Level::Mini), "{c:?}");
+        assert_eq!(cell(&w, 0).version, Some(mini));
+        assert_eq!(cell(&w, -2).state, PeriodState::Done(Level::Elite));
+        assert_eq!(cell(&w, -1).state, PeriodState::Missed);
+
+        // Streak: -3 missed, -2 done, -1 missed (one tolerated), 0 done.
+        assert_eq!(h.streak(habit.id, today).await.unwrap().count, 2, "{c:?}");
+
+        h.clear(habit.id, current, today).await.unwrap();
+        h.clear(habit.id, current.offset(-2), today).await.unwrap();
+        let w = win().await;
+        assert_eq!(cell(&w, 0).state, PeriodState::Pending);
+        assert_eq!(cell(&w, -2).state, PeriodState::Missed);
+
+        refused(
+            h.check_in(habit.id, current.offset(1), Level::Mini, mini, today)
+                .await,
+            CheckInError::Future,
+        );
+        refused(
+            h.check_in(habit.id, current.offset(-4), Level::Mini, mini, today)
+                .await,
+            CheckInError::Gap,
+        );
+        // A period of another cadence is not a period of this habit.
+        let other = Period::containing(
+            if c == Cadence::Daily {
+                Cadence::Weekly
+            } else {
+                Cadence::Daily
+            },
+            today,
+        );
+        refused(
+            h.check_in(habit.id, other, Level::Mini, mini, today).await,
+            CheckInError::OutsideWindow,
+        );
+    }
+}
+
+async fn every_cadence_ends_and_lists_its_own_ended_habits<P: Persistence>(h: Habits<P>) {
+    let today = day(22);
+    let mut ids = Vec::new();
+    for c in CADENCES {
+        ids.push(h.save_habit(draft_of(c, "Read"), today).await.unwrap().id);
+    }
+    h.set_status(ids[1], Status::Achieved, today).await.unwrap();
+    let next_week = today + chrono::Duration::days(7);
+    for c in CADENCES {
+        let ended = h.ended(c).await.unwrap();
+        let tracked = h.window(c, next_week).await.unwrap();
+        let expect_ended = c == Cadence::Weekly;
+        assert_eq!(ended.len(), usize::from(expect_ended), "{c:?}");
+        assert_eq!(tracked.len(), usize::from(!expect_ended), "{c:?}");
+    }
+    h.set_status(ids[1], Status::Active, today).await.unwrap();
+    assert!(h.ended(Cadence::Weekly).await.unwrap().is_empty());
 }
 
 async fn why_what_if_not_are_stored_trimmed<P: Persistence>(h: Habits<P>) {
