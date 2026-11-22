@@ -5,6 +5,12 @@ use crate::{
     Status, StatusChange, StorageError, Version, VersionId,
 };
 
+/// A deterministic id in UUID v4 shape: `kind` 1 for habits, 2 for versions.
+/// The sqlx adapter mints random ones; the fake stays reproducible.
+fn fake_uuid(kind: u32, n: i64) -> String {
+    format!("{kind:08x}-0000-4000-8000-{n:012x}")
+}
+
 #[derive(Default)]
 pub struct MemoryPersistence {
     habits: Mutex<Vec<Habit>>,
@@ -18,6 +24,7 @@ impl Persistence for MemoryPersistence {
         let first_version = habits.iter().map(|h| h.versions.len()).sum::<usize>() as i64;
         let habit = Habit {
             id,
+            uuid: fake_uuid(1, id.0),
             title: new.title,
             why: new.why,
             what: new.what,
@@ -36,6 +43,7 @@ impl Persistence for MemoryPersistence {
                 .enumerate()
                 .map(|(i, (level, text))| Version {
                     id: VersionId(first_version + i as i64 + 1),
+                    uuid: fake_uuid(2, first_version + i as i64 + 1),
                     level,
                     text,
                     archived: false,
@@ -104,6 +112,7 @@ impl Persistence for MemoryPersistence {
             next_version += 1;
             habit.versions.push(Version {
                 id: VersionId(next_version),
+                uuid: fake_uuid(2, next_version),
                 level,
                 text,
                 archived: false,
