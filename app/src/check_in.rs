@@ -6,6 +6,9 @@ use gummiband_core::{Cell, CheckInError, Habit, Level, PeriodState};
 
 use crate::{Store, today};
 
+/// How far the value stepper moves per tap.
+const STEP: f64 = 0.5;
+
 fn label(level: Level) -> &'static str {
     match level {
         Level::Mini => "Mini",
@@ -48,15 +51,16 @@ pub fn CheckInPanel(
     let mut shown = use_signal(|| done_level);
     let level = shown().or(done_level);
 
+    let value = cell.value;
     let save = {
         let store = store.clone();
         let habit_id = habit.id;
         let period = cell.period;
-        move |level: Level, version| {
+        move |level: Level, version, value: Option<f64>| {
             let habits = store.0.clone();
             spawn(async move {
                 match habits
-                    .check_in(habit_id, period, level, version, today())
+                    .check_in_valued(habit_id, period, level, version, value, today())
                     .await
                 {
                     Ok(_) => {
@@ -114,7 +118,7 @@ pub fn CheckInPanel(
                                     .find(|v| v.level == l && !v.archived)
                                     .map(|v| v.id);
                                 if let Some(v) = pick {
-                                    save(l, v);
+                                    save(l, v, value);
                                 }
                             }
                         },
@@ -134,11 +138,49 @@ pub fn CheckInPanel(
                             onclick: {
                                 let save = save.clone();
                                 let id = v.id;
-                                move |_| save(l, id)
+                                move |_| save(l, id, value)
                             },
                             "{v.text}"
                         }
                     }
+                }
+            }
+            if let (Some(tracker), Some(level), Some(version)) = (&habit.tracker, done_level, cell.version) {
+                div { class: "flex items-center gap-2", id: "value-stepper",
+                    span { class: "text-sm", "{tracker.name}" }
+                    button {
+                        class: "btn btn-sm btn-square",
+                        id: "value-dec",
+                        onclick: {
+                            let save = save.clone();
+                            move |_| save(level, version, Some(value.unwrap_or(0.0) - STEP))
+                        },
+                        "-"
+                    }
+                    input {
+                        id: "value-input",
+                        class: "input input-sm w-24 text-center",
+                        r#type: "number",
+                        step: "0.5",
+                        inputmode: "decimal",
+                        // Re-keyed on the saved value so a tap refreshes the field.
+                        key: "{value:?}",
+                        value: value.map_or(String::new(), |v| v.to_string()),
+                        onchange: {
+                            let save = save.clone();
+                            move |e| save(level, version, e.value().trim().parse::<f64>().ok())
+                        },
+                    }
+                    button {
+                        class: "btn btn-sm btn-square",
+                        id: "value-inc",
+                        onclick: {
+                            let save = save.clone();
+                            move |_| save(level, version, Some(value.unwrap_or(0.0) + STEP))
+                        },
+                        "+"
+                    }
+                    span { class: "text-sm opacity-70", "{tracker.unit}" }
                 }
             }
             if let Some(e) = error() {
