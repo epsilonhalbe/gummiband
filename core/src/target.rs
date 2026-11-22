@@ -77,6 +77,12 @@ pub fn target_in_effect(ladder: &[Target], period: Period) -> Option<Target> {
     ladder.iter().rev().find(|t| t.from <= period).copied()
 }
 
+/// Whether the latest step of `ladder` may be removed in `current`: only a
+/// step that starts in the current period, so past hit markers never change.
+pub fn latest_removable(ladder: &[Target], current: Period) -> bool {
+    ladder.last().is_some_and(|t| t.from >= current)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,5 +129,17 @@ mod tests {
         assert_eq!(target_in_effect(&[a, b], week(16)), Some(a));
         assert_eq!(target_in_effect(&[a, b], week(23)), Some(b));
         assert_eq!(target_in_effect(&[], week(23)), None);
+    }
+
+    #[test]
+    fn only_a_step_starting_this_period_can_be_removed() {
+        let step = |d| Target {
+            direction: Direction::AtMost,
+            value: 80.0,
+            from: week(d),
+        };
+        assert!(!latest_removable(&[], week(9)));
+        assert!(latest_removable(&[step(2), step(9)], week(9)));
+        assert!(!latest_removable(&[step(2), step(9)], week(16)));
     }
 }

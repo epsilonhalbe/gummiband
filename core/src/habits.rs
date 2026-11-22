@@ -4,6 +4,7 @@ use chrono::NaiveDate;
 
 use crate::history::{self, HabitHistory};
 use crate::streak::streak;
+use crate::target::latest_removable;
 use crate::{
     Cadence, Direction, FormError, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate,
     Level, NewHabit, Period, PeriodState, Persistence, Status, StatusChange, StorageError, Streak,
@@ -357,15 +358,17 @@ impl<P: Persistence> Habits<P> {
         let current = Period::containing(habit.cadence, today);
         match edit.target {
             TargetChange::Keep => {}
-            TargetChange::Remove => match targets.last() {
-                None => return Err(TargetError::NothingToRemove.into()),
+            TargetChange::Remove => {
+                if targets.is_empty() {
+                    return Err(TargetError::NothingToRemove.into());
+                }
                 // Past hit markers never change: only a step that starts in
                 // the current period may go.
-                Some(t) if t.from < current => return Err(TargetError::StepLocked.into()),
-                Some(_) => {
-                    targets.pop();
+                if !latest_removable(&targets, current) {
+                    return Err(TargetError::StepLocked.into());
                 }
-            },
+                targets.pop();
+            }
             TargetChange::Set(_) => {
                 let (direction, value) = new_target.expect("validated above");
                 // At most one step starts in a period: the latest is replaced.
