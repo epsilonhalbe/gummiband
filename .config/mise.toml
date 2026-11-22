@@ -21,6 +21,11 @@ _.path = [
   "{{env.HOME}}/Library/Android/sdk/platform-tools",
 ]
 
+# Install the git hooks whenever the tools are installed. Hooks live in the
+# shared .git/hooks, so this covers every worktree of the clone.
+[hooks]
+postinstall = "hk install"
+
 [tasks.test]
 description = "Run all tests"
 run = "cargo test --workspace"
