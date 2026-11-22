@@ -1,4 +1,5 @@
 use crate::period::{Cadence, Period};
+use crate::target::{Target, TargetChange, TargetDraft, target_in_effect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HabitId(pub i64);
@@ -56,7 +57,7 @@ pub struct Tracker {
 }
 
 /// What the user fills in to create a habit.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HabitDraft {
     pub title: String,
     pub why: String,
@@ -64,6 +65,8 @@ pub struct HabitDraft {
     pub if_not: String,
     pub cadence: Cadence,
     pub tracker: Option<Tracker>,
+    /// A first target, starting in the creation period.
+    pub target: Option<TargetDraft>,
     /// Version texts; every level needs at least one.
     pub versions: Vec<(Level, String)>,
 }
@@ -78,7 +81,7 @@ pub struct VersionEdit {
 
 /// What the user submits when editing an existing habit. The cadence is only
 /// here so the facade can reject a change.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HabitEdit {
     pub id: HabitId,
     pub title: String,
@@ -87,6 +90,7 @@ pub struct HabitEdit {
     pub if_not: String,
     pub cadence: Cadence,
     pub tracker: Option<Tracker>,
+    pub target: TargetChange,
     pub versions: Vec<VersionEdit>,
 }
 
@@ -101,6 +105,7 @@ impl HabitEdit {
             if_not: habit.if_not.clone(),
             cadence: habit.cadence,
             tracker: habit.tracker.clone(),
+            target: TargetChange::Keep,
             versions: habit
                 .versions
                 .iter()
@@ -117,7 +122,7 @@ impl HabitEdit {
 
 /// A validated change ready to be stored. Versions are matched by id, so
 /// editing text never changes identity.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HabitUpdate {
     pub id: HabitId,
     pub title: String,
@@ -126,12 +131,14 @@ pub struct HabitUpdate {
     pub if_not: String,
     /// The tracker after the update; `None` removes it.
     pub tracker: Option<Tracker>,
+    /// The ladder after the update, oldest step first.
+    pub targets: Vec<Target>,
     pub edited: Vec<(VersionId, String)>,
     pub added: Vec<(Level, String)>,
 }
 
 /// A validated habit ready to be stored, with its creation period fixed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NewHabit {
     pub title: String,
     pub why: String,
@@ -140,6 +147,7 @@ pub struct NewHabit {
     pub cadence: Cadence,
     pub created: Period,
     pub tracker: Option<Tracker>,
+    pub targets: Vec<Target>,
     pub versions: Vec<(Level, String)>,
 }
 
@@ -178,7 +186,7 @@ pub struct StatusChange {
     pub from: Period,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Habit {
     pub id: HabitId,
     pub title: String,
@@ -189,6 +197,8 @@ pub struct Habit {
     /// The period the habit starts in; earlier periods are gaps.
     pub created: Period,
     pub tracker: Option<Tracker>,
+    /// The target ladder, oldest step first; empty without a target.
+    pub targets: Vec<Target>,
     pub versions: Vec<Version>,
     /// Status entries, oldest first. The first is `Active` from `created`;
     /// later ones are in force from their period on.
@@ -207,6 +217,17 @@ pub enum PeriodState {
 }
 
 impl Habit {
+    /// The target in effect for `period`; `None` before the first step.
+    pub fn target_in(&self, period: Period) -> Option<Target> {
+        target_in_effect(&self.targets, period)
+    }
+
+    /// Whether `value` in `period` hit the target in effect then; `None` when
+    /// no target applies.
+    pub fn hit(&self, period: Period, value: f64) -> Option<bool> {
+        self.target_in(period).map(|t| t.hit(value))
+    }
+
     /// The latest status decided, which may only take effect next period.
     pub fn status(&self) -> Status {
         self.history.last().map_or(Status::Active, |c| c.status)
