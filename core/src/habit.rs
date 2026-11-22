@@ -1,0 +1,104 @@
+use crate::period::{Cadence, Period};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HabitId(pub i64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct VersionId(pub i64);
+
+/// How far the user went in a period.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Level {
+    Mini,
+    Plus,
+    Elite,
+}
+
+impl Level {
+    pub const ALL: [Level; 3] = [Level::Mini, Level::Plus, Level::Elite];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Level::Mini => "mini",
+            Level::Plus => "plus",
+            Level::Elite => "elite",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Level> {
+        Level::ALL.into_iter().find(|l| l.as_str() == s)
+    }
+
+    /// Progress weight.
+    pub fn weight(self) -> u32 {
+        match self {
+            Level::Mini => 5,
+            Level::Plus => 8,
+            Level::Elite => 13,
+        }
+    }
+}
+
+/// A concrete way of doing a habit, belonging to one level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version {
+    pub id: VersionId,
+    pub level: Level,
+    pub text: String,
+    pub archived: bool,
+}
+
+/// What the user fills in to create a habit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HabitDraft {
+    pub title: String,
+    pub cadence: Cadence,
+    /// Version texts; every level needs at least one.
+    pub versions: Vec<(Level, String)>,
+}
+
+/// A validated habit ready to be stored, with its creation period fixed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewHabit {
+    pub title: String,
+    pub cadence: Cadence,
+    pub created: Period,
+    pub versions: Vec<(Level, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Habit {
+    pub id: HabitId,
+    pub title: String,
+    pub cadence: Cadence,
+    /// The period the habit starts in; earlier periods are gaps.
+    pub created: Period,
+    pub versions: Vec<Version>,
+}
+
+/// What a period looks like for one habit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeriodState {
+    /// A check-in at this level exists (check-ins arrive in a later slice).
+    Done(Level),
+    Missed,
+    Pending,
+    Future,
+    Gap,
+}
+
+impl Habit {
+    /// State of `period` given the `current` period. The check-in lookup joins
+    /// here once check-ins exist.
+    pub fn state(&self, period: Period, current: Period) -> PeriodState {
+        if period < self.created {
+            PeriodState::Gap
+        } else if period > current {
+            PeriodState::Future
+        } else if period == current {
+            PeriodState::Pending
+        } else {
+            PeriodState::Missed
+        }
+    }
+}
