@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 chrono = { version = "0.4", default-features = false }
+uuid = "1.29.3"
 
 [features]
 # In-memory Persistence fake and the shared contract suite, so the app crate
