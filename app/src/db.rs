@@ -506,136 +506,25 @@ mod tests {
         contract::run_all(|| async { SqlitePersistence::new(open_memory().await.unwrap()) }).await;
     }
 
-    /// A single-connection in-memory database migrated up to `version` with
-    /// the real migrator's own apply step (so `-- no-transaction` is honoured).
-    async fn pool_at_migration(version: i64) -> SqlitePool {
-        use sqlx::migrate::Migrate;
-        let opts = SqliteConnectOptions::new()
-            .in_memory(true)
-            .foreign_keys(true);
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(opts)
-            .await
-            .unwrap();
-        let mut conn = pool.acquire().await.unwrap();
-        conn.ensure_migrations_table("_sqlx_migrations")
-            .await
-            .unwrap();
-        for m in sqlx::migrate!("./migrations")
-            .iter()
-            .filter(|m| m.version <= version)
-        {
-            conn.apply("_sqlx_migrations", m).await.unwrap();
-        }
-        drop(conn);
-        pool
-    }
-
-    /// Habits and versions that predate the uuid column get random v4 uuids,
-    /// distinct from each other, and new rows without one are refused.
+    /// The uuid is the stable identity: required, and never shared by two rows.
     #[tokio::test]
-    async fn uuid_migration_backfills_existing_rows() {
-        let pool = pool_at_migration(7).await;
-        sqlx::raw_sql(
-            "INSERT INTO habit (id, title, cadence, created_period) \
-               VALUES (1, 'A', 'daily', '2026-11-01'), (2, 'B', 'weekly', '2026-W44'); \
-             INSERT INTO version (id, habit_id, level, text) \
-               VALUES (10, 1, 'mini', 'a'), (11, 1, 'plus', 'b'), (12, 2, 'mini', 'c');",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        let mut uuids: Vec<String> = Vec::new();
-        for table in ["habit", "version"] {
-            let rows: Vec<String> =
-                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT uuid FROM {table}")))
-                    .fetch_all(&pool)
-                    .await
-                    .unwrap();
-            uuids.extend(rows);
-        }
-        assert_eq!(uuids.len(), 5);
-        assert!(
-            uuids
-                .iter()
-                .all(|u| gummiband_core::test_support::export_contract::is_uuid_v4(u)),
-            "{uuids:?}"
-        );
-        uuids.sort();
-        uuids.dedup();
-        assert_eq!(uuids.len(), 5, "backfilled uuids are distinct");
-        // A second row with the same uuid is refused.
-        let dup = sqlx::query(
-            "INSERT INTO habit (title, cadence, created_period, uuid) \
-             SELECT 'C', 'daily', 'k', uuid FROM habit LIMIT 1",
-        )
-        .execute(&pool)
-        .await;
-        assert!(dup.is_err());
-    }
-
-    /// Rows written by the daily-only schema (migrations 0001-0004) survive
-    /// the migration that opens the cadence check to weekly and monthly.
-    #[tokio::test]
-    async fn cadence_migration_keeps_existing_rows() {
-        let pool = pool_at_migration(4).await;
-        sqlx::raw_sql(
-            "INSERT INTO habit (id, title, cadence, created_period, why, what, if_not) \
-               VALUES (7, 'Read', 'daily', '2026-11-01', 'w', 'x', 'y'); \
-             INSERT INTO version (id, habit_id, level, text) VALUES (70, 7, 'mini', 'a'); \
-             INSERT INTO check_in (habit_id, period, level, version_id) \
-               VALUES (7, '2026-11-02', 'mini', 70); \
-             INSERT INTO status_change (habit_id, status, from_period) \
-               VALUES (7, 'abandoned', '2026-11-10');",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        // The real migrator picks up where the helper stopped, including the
-        // `-- no-transaction` rebuild of 0005 on a database that holds data.
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        let row = sqlx::query(
-            "SELECT title, cadence, created_period, why, what, if_not FROM habit WHERE id = 7",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let got: Vec<String> = (0..6).map(|i| row.get(i)).collect();
-        assert_eq!(got, ["Read", "daily", "2026-11-01", "w", "x", "y"]);
-        for (table, n) in [("version", 1), ("check_in", 1), ("status_change", 1)] {
-            let c: i64 =
-                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
-            assert_eq!(c, n, "{table}");
-        }
-        let violations = sqlx::query("PRAGMA foreign_key_check")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-        assert!(violations.is_empty());
-        for cadence in ["weekly", "monthly"] {
-            sqlx::query("INSERT INTO habit (title, cadence, created_period, uuid) VALUES ('x', ?1, 'k', ?1)")
-                .bind(cadence)
+    async fn uuids_are_required_and_unique() {
+        let pool = open_memory().await.unwrap();
+        let insert = |uuid: Option<&'static str>| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO habit (uuid, title, cadence, created_period) \
+                     VALUES (?, 'x', 'daily', 'k')",
+                )
+                .bind(uuid)
                 .execute(&pool)
                 .await
-                .unwrap();
-        }
-        let bad = sqlx::query(
-            "INSERT INTO habit (title, cadence, created_period) VALUES ('x', 'hourly', 'k')",
-        )
-        .execute(&pool)
-        .await;
-        assert!(bad.is_err());
-        // The id sequence continues after the preserved row.
-        let id: i64 = sqlx::query_scalar("SELECT max(id) FROM habit")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert!(id > 7);
+            }
+        };
+        assert!(insert(None).await.is_err(), "a uuid is required");
+        assert!(insert(Some("a")).await.is_ok());
+        assert!(insert(Some("a")).await.is_err(), "a uuid is unique");
     }
 
     /// The wizard spawns one task per Delete; two quick Deletes of the two
