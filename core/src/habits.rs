@@ -516,26 +516,22 @@ impl<P: Persistence> Habits<P> {
 
     /// The whole history as the JSON export document (PRD section 5).
     pub async fn export(&self, today: NaiveDate, app_version: &str) -> Result<String, Error> {
-        let mut habits = Vec::new();
+        let habits = self.store.all_habits().await?;
         let mut check_ins = Vec::new();
         for cadence in [Cadence::Daily, Cadence::Weekly, Cadence::Monthly] {
-            habits.extend(self.store.habits(cadence).await?);
             check_ins.extend(self.store.check_ins(cadence).await?);
         }
-        habits.sort_by_key(|h| h.id.0);
         Ok(crate::export_json(today, app_version, &habits, &check_ins))
     }
 
     /// Every active habit (oldest first) with its done and missed periods from
     /// creation to `today`, for the progress chart.
     pub async fn history(&self, today: NaiveDate) -> Result<Vec<HabitHistory>, Error> {
-        let mut habits = Vec::new();
+        let habits = self.store.all_habits().await?;
         let mut check_ins = Vec::new();
         for cadence in [Cadence::Daily, Cadence::Weekly, Cadence::Monthly] {
-            habits.extend(self.store.habits(cadence).await?);
             check_ins.extend(self.store.check_ins(cadence).await?);
         }
-        habits.sort_by_key(|h| h.id.0);
         let done: HashMap<(HabitId, Period), &CheckIn> =
             check_ins.iter().map(|c| ((c.habit, c.period), c)).collect();
         Ok(habits

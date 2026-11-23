@@ -8,6 +8,7 @@ use gummiband_core::{
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
+use uuid::Uuid;
 
 pub const DB_FILE: &str = "gummiband.db";
 
@@ -75,8 +76,23 @@ impl SqlitePersistence {
 
 /// A fresh random (version 4) uuid. Ids are minted here, at the persistence
 /// boundary, so the core stays free of IO and randomness.
-fn new_uuid() -> String {
-    uuid::Uuid::new_v4().to_string()
+fn new_uuid() -> Uuid {
+    Uuid::new_v4()
+}
+
+fn parse_uuid(s: &str) -> Result<Uuid, StorageError> {
+    Uuid::parse_str(s).map_err(|_| corrupt("uuid", s))
+}
+
+/// The private SQLite row id behind a habit's uuid. The integer ids stay
+/// inside this adapter as foreign keys; the core only sees uuids.
+async fn habit_row(conn: &mut sqlx::SqliteConnection, id: HabitId) -> Result<i64, StorageError> {
+    sqlx::query_scalar("SELECT id FROM habit WHERE uuid = ?")
+        .bind(id.0.to_string())
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(storage)?
+        .ok_or_else(|| StorageError("no such habit".into()))
 }
 
 fn storage(e: sqlx::Error) -> StorageError {
@@ -113,90 +129,31 @@ async fn write_targets(
     Ok(())
 }
 
-impl Persistence for SqlitePersistence {
-    async fn insert_habit(&self, new: NewHabit) -> Result<Habit, StorageError> {
-        let mut tx = self.pool.begin().await.map_err(storage)?;
-        let habit_uuid = new_uuid();
-        let habit_id = sqlx::query(
-            "INSERT INTO habit (uuid, title, why, what, if_not, cadence, created_period, \
-                 tracker_name, tracker_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&habit_uuid)
-        .bind(&new.title)
-        .bind(&new.why)
-        .bind(&new.what)
-        .bind(&new.if_not)
-        .bind(new.cadence.as_str())
-        .bind(new.created.key())
-        .bind(new.tracker.as_ref().map(|t| &t.name))
-        .bind(new.tracker.as_ref().map(|t| &t.unit))
-        .execute(&mut *tx)
-        .await
-        .map_err(storage)?
-        .last_insert_rowid();
-        let mut versions = Vec::new();
-        for (level, text) in new.versions {
-            let uuid = new_uuid();
-            let id = sqlx::query(
-                "INSERT INTO version (uuid, habit_id, level, text) VALUES (?, ?, ?, ?)",
-            )
-            .bind(&uuid)
-            .bind(habit_id)
-            .bind(level.as_str())
-            .bind(&text)
-            .execute(&mut *tx)
-            .await
-            .map_err(storage)?
-            .last_insert_rowid();
-            versions.push(Version {
-                id: VersionId(id),
-                uuid,
-                level,
-                text,
-                archived: false,
-            });
-        }
-        write_targets(&mut tx, habit_id, &new.targets).await?;
-        sqlx::query(
-            "INSERT INTO status_change (habit_id, status, from_period) VALUES (?, 'active', ?)",
-        )
-        .bind(habit_id)
-        .bind(new.created.key())
-        .execute(&mut *tx)
-        .await
-        .map_err(storage)?;
-        tx.commit().await.map_err(storage)?;
-        Ok(Habit {
-            id: HabitId(habit_id),
-            uuid: habit_uuid,
-            title: new.title,
-            why: new.why,
-            what: new.what,
-            if_not: new.if_not,
-            cadence: new.cadence,
-            created: new.created,
-            tracker: new.tracker,
-            targets: new.targets,
-            versions,
-            history: vec![StatusChange {
-                status: Status::Active,
-                from: new.created,
-            }],
-        })
-    }
-
-    async fn habits(&self, cadence: Cadence) -> Result<Vec<Habit>, StorageError> {
+impl SqlitePersistence {
+    /// Habits in creation order, optionally of one cadence or only the one
+    /// with this id. Row ids are used for ordering and joins, never returned.
+    async fn load(
+        &self,
+        cadence: Option<Cadence>,
+        id: Option<HabitId>,
+    ) -> Result<Vec<Habit>, StorageError> {
         let rows = sqlx::query(
-            "SELECT id, uuid, title, why, what, if_not, created_period, tracker_name, tracker_unit \
-             FROM habit WHERE cadence = ? ORDER BY id",
+            "SELECT id, uuid, cadence, title, why, what, if_not, created_period, tracker_name, \
+             tracker_unit FROM habit \
+             WHERE (?1 IS NULL OR cadence = ?1) AND (?2 IS NULL OR uuid = ?2) ORDER BY id",
         )
-        .bind(cadence.as_str())
+        .bind(cadence.map(Cadence::as_str))
+        .bind(id.map(|id| id.0.to_string()))
         .fetch_all(&self.pool)
         .await
         .map_err(storage)?;
         let mut habits = Vec::new();
         for row in rows {
+            let cadence_key: String = row.get("cadence");
+            let cadence =
+                Cadence::parse(&cadence_key).ok_or_else(|| corrupt("cadence", &cadence_key))?;
             let id: i64 = row.get("id");
+            let habit_uuid: String = row.get("uuid");
             let key: String = row.get("created_period");
             let created = Period::from_key(cadence, &key).ok_or_else(|| corrupt("period", &key))?;
             let version_rows = sqlx::query(
@@ -210,8 +167,7 @@ impl Persistence for SqlitePersistence {
             for v in version_rows {
                 let level: String = v.get("level");
                 versions.push(Version {
-                    id: VersionId(v.get("id")),
-                    uuid: v.get("uuid"),
+                    id: VersionId(parse_uuid(&v.get::<String, _>("uuid"))?),
                     level: Level::parse(&level).ok_or_else(|| corrupt("level", &level))?,
                     text: v.get("text"),
                     archived: v.get::<i64, _>("archived") != 0,
@@ -254,8 +210,7 @@ impl Persistence for SqlitePersistence {
                 });
             }
             habits.push(Habit {
-                id: HabitId(id),
-                uuid: row.get("uuid"),
+                id: HabitId(parse_uuid(&habit_uuid)?),
                 title: row.get("title"),
                 why: row.get("why"),
                 what: row.get("what"),
@@ -273,31 +228,99 @@ impl Persistence for SqlitePersistence {
         }
         Ok(habits)
     }
+}
+
+impl Persistence for SqlitePersistence {
+    async fn insert_habit(&self, new: NewHabit) -> Result<Habit, StorageError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let habit_uuid = new_uuid();
+        let habit_row = sqlx::query(
+            "INSERT INTO habit (uuid, title, why, what, if_not, cadence, created_period, \
+                 tracker_name, tracker_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(habit_uuid.to_string())
+        .bind(&new.title)
+        .bind(&new.why)
+        .bind(&new.what)
+        .bind(&new.if_not)
+        .bind(new.cadence.as_str())
+        .bind(new.created.key())
+        .bind(new.tracker.as_ref().map(|t| &t.name))
+        .bind(new.tracker.as_ref().map(|t| &t.unit))
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?
+        .last_insert_rowid();
+        let mut versions = Vec::new();
+        for (level, text) in new.versions {
+            let uuid = new_uuid();
+            sqlx::query("INSERT INTO version (uuid, habit_id, level, text) VALUES (?, ?, ?, ?)")
+                .bind(uuid.to_string())
+                .bind(habit_row)
+                .bind(level.as_str())
+                .bind(&text)
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?;
+            versions.push(Version {
+                id: VersionId(uuid),
+                level,
+                text,
+                archived: false,
+            });
+        }
+        write_targets(&mut tx, habit_row, &new.targets).await?;
+        sqlx::query(
+            "INSERT INTO status_change (habit_id, status, from_period) VALUES (?, 'active', ?)",
+        )
+        .bind(habit_row)
+        .bind(new.created.key())
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+        tx.commit().await.map_err(storage)?;
+        Ok(Habit {
+            id: HabitId(habit_uuid),
+            title: new.title,
+            why: new.why,
+            what: new.what,
+            if_not: new.if_not,
+            cadence: new.cadence,
+            created: new.created,
+            tracker: new.tracker,
+            targets: new.targets,
+            versions,
+            history: vec![StatusChange {
+                status: Status::Active,
+                from: new.created,
+            }],
+        })
+    }
+
+    async fn habits(&self, cadence: Cadence) -> Result<Vec<Habit>, StorageError> {
+        self.load(Some(cadence), None).await
+    }
+
+    async fn all_habits(&self) -> Result<Vec<Habit>, StorageError> {
+        self.load(None, None).await
+    }
 
     async fn habit(&self, id: HabitId) -> Result<Option<Habit>, StorageError> {
-        let cadence: Option<String> = sqlx::query_scalar("SELECT cadence FROM habit WHERE id = ?")
-            .bind(id.0)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(storage)?;
-        let Some(cadence) = cadence else {
-            return Ok(None);
-        };
-        let cadence = Cadence::parse(&cadence).ok_or_else(|| corrupt("cadence", &cadence))?;
-        Ok(self.habits(cadence).await?.into_iter().find(|h| h.id == id))
+        Ok(self.load(None, Some(id)).await?.into_iter().next())
     }
 
     async fn set_check_in(&self, c: CheckIn) -> Result<(), StorageError> {
         sqlx::query(
             "INSERT INTO check_in (habit_id, period, level, version_id, value) \
-             VALUES (?, ?, ?, ?, ?) \
+             VALUES ((SELECT id FROM habit WHERE uuid = ?), ?, ?, \
+                     (SELECT id FROM version WHERE uuid = ?), ?) \
              ON CONFLICT (habit_id, period) DO UPDATE SET \
              level = excluded.level, version_id = excluded.version_id, value = excluded.value",
         )
-        .bind(c.habit.0)
+        .bind(c.habit.0.to_string())
         .bind(c.period.key())
         .bind(c.level.as_str())
-        .bind(c.version.0)
+        .bind(c.version.0.to_string())
         .bind(c.value)
         .execute(&self.pool)
         .await
@@ -306,19 +329,23 @@ impl Persistence for SqlitePersistence {
     }
 
     async fn clear_check_in(&self, habit: HabitId, period: Period) -> Result<(), StorageError> {
-        sqlx::query("DELETE FROM check_in WHERE habit_id = ? AND period = ?")
-            .bind(habit.0)
-            .bind(period.key())
-            .execute(&self.pool)
-            .await
-            .map_err(storage)?;
+        sqlx::query(
+            "DELETE FROM check_in WHERE habit_id = (SELECT id FROM habit WHERE uuid = ?) \
+             AND period = ?",
+        )
+        .bind(habit.0.to_string())
+        .bind(period.key())
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
         Ok(())
     }
 
     async fn check_ins(&self, cadence: Cadence) -> Result<Vec<CheckIn>, StorageError> {
         let rows = sqlx::query(
-            "SELECT c.habit_id, c.period, c.level, c.version_id, c.value FROM check_in c \
-             JOIN habit h ON h.id = c.habit_id WHERE h.cadence = ?",
+            "SELECT h.uuid AS habit_uuid, v.uuid AS version_uuid, c.period, c.level, c.value \
+             FROM check_in c JOIN habit h ON h.id = c.habit_id \
+             JOIN version v ON v.id = c.version_id WHERE h.cadence = ?",
         )
         .bind(cadence.as_str())
         .fetch_all(&self.pool)
@@ -329,10 +356,10 @@ impl Persistence for SqlitePersistence {
             let key: String = r.get("period");
             let level: String = r.get("level");
             out.push(CheckIn {
-                habit: HabitId(r.get("habit_id")),
+                habit: HabitId(parse_uuid(&r.get::<String, _>("habit_uuid"))?),
                 period: Period::from_key(cadence, &key).ok_or_else(|| corrupt("period", &key))?,
                 level: Level::parse(&level).ok_or_else(|| corrupt("level", &level))?,
-                version: VersionId(r.get("version_id")),
+                version: VersionId(parse_uuid(&r.get::<String, _>("version_uuid"))?),
                 value: r.get("value"),
             });
         }
@@ -341,6 +368,7 @@ impl Persistence for SqlitePersistence {
 
     async fn update_habit(&self, update: HabitUpdate) -> Result<Habit, StorageError> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
+        let row = habit_row(&mut tx, update.id).await?;
         sqlx::query(
             "UPDATE habit SET title = ?, why = ?, what = ?, if_not = ?, \
              tracker_name = ?, tracker_unit = ? WHERE id = ?",
@@ -351,24 +379,24 @@ impl Persistence for SqlitePersistence {
         .bind(&update.if_not)
         .bind(update.tracker.as_ref().map(|t| &t.name))
         .bind(update.tracker.as_ref().map(|t| &t.unit))
-        .bind(update.id.0)
+        .bind(row)
         .execute(&mut *tx)
         .await
         .map_err(storage)?;
-        write_targets(&mut tx, update.id.0, &update.targets).await?;
+        write_targets(&mut tx, row, &update.targets).await?;
         for (id, text) in &update.edited {
-            sqlx::query("UPDATE version SET text = ? WHERE id = ? AND habit_id = ?")
+            sqlx::query("UPDATE version SET text = ? WHERE uuid = ? AND habit_id = ?")
                 .bind(text)
-                .bind(id.0)
-                .bind(update.id.0)
+                .bind(id.0.to_string())
+                .bind(row)
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
         }
         for (level, text) in &update.added {
             sqlx::query("INSERT INTO version (uuid, habit_id, level, text) VALUES (?, ?, ?, ?)")
-                .bind(new_uuid())
-                .bind(update.id.0)
+                .bind(new_uuid().to_string())
+                .bind(row)
                 .bind(level.as_str())
                 .bind(text)
                 .execute(&mut *tx)
@@ -387,8 +415,9 @@ impl Persistence for SqlitePersistence {
         history: Vec<StatusChange>,
     ) -> Result<Habit, StorageError> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
+        let row = habit_row(&mut tx, habit).await?;
         sqlx::query("DELETE FROM status_change WHERE habit_id = ?")
-            .bind(habit.0)
+            .bind(row)
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
@@ -396,7 +425,7 @@ impl Persistence for SqlitePersistence {
             sqlx::query(
                 "INSERT INTO status_change (habit_id, status, from_period) VALUES (?, ?, ?)",
             )
-            .bind(habit.0)
+            .bind(row)
             .bind(change.status.as_str())
             .bind(change.from.key())
             .execute(&mut *tx)
@@ -418,12 +447,13 @@ impl Persistence for SqlitePersistence {
         // a second Delete: the version is archived only if another active
         // version of its level remains.
         let done = sqlx::query(
-            "UPDATE version SET archived = 1 WHERE id = ?1 AND habit_id = ?2 AND EXISTS ( \
+            "UPDATE version SET archived = 1 WHERE uuid = ?1 \
+               AND habit_id = (SELECT id FROM habit WHERE uuid = ?2) AND EXISTS ( \
                SELECT 1 FROM version o WHERE o.habit_id = version.habit_id \
                  AND o.level = version.level AND o.archived = 0 AND o.id <> version.id)",
         )
-        .bind(version.0)
-        .bind(habit.0)
+        .bind(version.0.to_string())
+        .bind(habit.0.to_string())
         .execute(&self.pool)
         .await
         .map_err(storage)?;

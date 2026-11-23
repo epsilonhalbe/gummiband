@@ -23,6 +23,8 @@ pub trait Persistence {
     async fn insert_habit(&self, habit: NewHabit) -> Result<Habit, StorageError>;
     /// All habits of a cadence, oldest first.
     async fn habits(&self, cadence: Cadence) -> Result<Vec<Habit>, StorageError>;
+    /// All habits of every cadence, oldest first.
+    async fn all_habits(&self) -> Result<Vec<Habit>, StorageError>;
     /// One habit by id, whatever its cadence.
     async fn habit(&self, id: HabitId) -> Result<Option<Habit>, StorageError>;
     /// Store a check-in, replacing any existing one for its habit and period.
