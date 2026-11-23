@@ -87,6 +87,8 @@ pub fn readout(habit: &Habit, point: &HistoryPoint) -> Readout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use uuid::Uuid;
+
     use crate::{Cadence, Direction, HabitId, Status, StatusChange, Tracker, Version, VersionId};
     use chrono::NaiveDate;
 
@@ -101,8 +103,7 @@ mod tests {
     fn habit(cadence: Cadence) -> Habit {
         let created = per(cadence, 9, 1);
         Habit {
-            id: HabitId(1),
-            uuid: "h-1".into(),
+            id: HabitId(Uuid::from_u128(1)),
             title: "Weigh".into(),
             why: String::new(),
             what: String::new(),
@@ -116,15 +117,13 @@ mod tests {
             targets: vec![],
             versions: vec![
                 Version {
-                    id: VersionId(1),
-                    uuid: "v-1".into(),
+                    id: VersionId(Uuid::from_u128(1)),
                     level: Level::Mini,
                     text: "Step on the scale".into(),
                     archived: false,
                 },
                 Version {
-                    id: VersionId(2),
-                    uuid: "v-2".into(),
+                    id: VersionId(Uuid::from_u128(2)),
                     level: Level::Plus,
                     text: "Old routine".into(),
                     archived: true,
@@ -141,7 +140,7 @@ mod tests {
         HistoryPoint {
             period,
             state: PeriodState::Done(Level::Mini),
-            version: Some(VersionId(version)),
+            version: Some(VersionId(Uuid::from_u128(version as u128))),
             value,
             hit,
         }

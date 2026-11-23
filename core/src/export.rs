@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use chrono::NaiveDate;
 
-use crate::{CheckIn, Habit, Period, PeriodState, history};
+use crate::{CheckIn, Habit, HabitId, Period, PeriodState, history};
 
 /// A JSON value, built in field order.
 enum Json {
@@ -98,7 +98,7 @@ fn write_string(out: &mut String, s: &str) {
     out.push('"');
 }
 
-type Done<'a> = HashMap<(i64, Period), &'a CheckIn>;
+type Done<'a> = HashMap<(HabitId, Period), &'a CheckIn>;
 
 /// Render the export document for `habits` (in the order given) and
 /// `check_ins` as of `today`.
@@ -108,10 +108,7 @@ pub fn export_json(
     habits: &[Habit],
     check_ins: &[CheckIn],
 ) -> String {
-    let done: Done = check_ins
-        .iter()
-        .map(|c| ((c.habit.0, c.period), c))
-        .collect();
+    let done: Done = check_ins.iter().map(|c| ((c.habit, c.period), c)).collect();
     let doc = Json::Obj(vec![
         ("schemaVersion", Json::Num(1.0)),
         ("exportedAt", Json::str(today.to_string())),
@@ -129,7 +126,7 @@ pub fn export_json(
 
 fn habit_json(habit: &Habit, today: NaiveDate, done: &Done) -> Json {
     let mut fields = vec![
-        ("id", Json::str(&habit.uuid)),
+        ("id", Json::str(habit.id.0.to_string())),
         ("title", Json::str(&habit.title)),
         ("why", Json::str(&habit.why)),
         ("what", Json::str(&habit.what)),
@@ -154,7 +151,7 @@ fn habit_json(habit: &Habit, today: NaiveDate, done: &Done) -> Json {
     }
     let versions = habit.versions.iter().map(|v| {
         Json::Obj(vec![
-            ("id", Json::str(&v.uuid)),
+            ("id", Json::str(v.id.0.to_string())),
             ("level", Json::str(v.level.as_str())),
             ("text", Json::str(&v.text)),
             ("archived", Json::Bool(v.archived)),
@@ -174,16 +171,16 @@ fn habit_json(habit: &Habit, today: NaiveDate, done: &Done) -> Json {
 
 /// One entry per finished active period, plus the current one once done.
 fn tracked(habit: &Habit, today: NaiveDate, done: &Done) -> Vec<Json> {
-    history::points(habit, today, |p| done.get(&(habit.id.0, p)).copied())
+    history::points(habit, today, |p| done.get(&(habit.id, p)).copied())
         .into_iter()
         .map(|point| {
             let mut entry = vec![("period", Json::str(point.period.key()))];
             match (point.state, point.version) {
                 (PeriodState::Done(level), Some(version)) => {
                     entry.push(("level", Json::str(level.as_str())));
-                    // The version's uuid; an id that no longer resolves is left out.
+                    // An id that no longer resolves is left out.
                     if let Some(v) = habit.versions.iter().find(|v| v.id == version) {
-                        entry.push(("version", Json::str(&v.uuid)));
+                        entry.push(("version", Json::str(v.id.0.to_string())));
                     }
                     if let Some(v) = point.value {
                         entry.push(("value", Json::Num(v)));
@@ -200,6 +197,7 @@ fn tracked(habit: &Habit, today: NaiveDate, done: &Done) -> Vec<Json> {
 mod tests {
     use super::*;
     use crate::*;
+    use uuid::Uuid;
 
     fn d(m: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, m, day).unwrap()
@@ -208,8 +206,7 @@ mod tests {
     #[test]
     fn the_level_always_comes_from_the_version() {
         let habit = Habit {
-            id: HabitId(1),
-            uuid: "habit-uuid".into(),
+            id: HabitId(Uuid::from_u128(1)),
             title: "t".into(),
             why: String::new(),
             what: String::new(),
@@ -219,8 +216,7 @@ mod tests {
             tracker: None,
             targets: vec![],
             versions: vec![Version {
-                id: VersionId(7),
-                uuid: "version-uuid".into(),
+                id: VersionId(Uuid::from_u128(7)),
                 level: Level::Elite,
                 text: "x".into(),
                 archived: false,
@@ -231,15 +227,17 @@ mod tests {
             }],
         };
         let stale = CheckIn {
-            habit: HabitId(1),
+            habit: HabitId(Uuid::from_u128(1)),
             period: habit.created,
             level: Level::Mini,
-            version: VersionId(7),
+            version: VersionId(Uuid::from_u128(7)),
             value: None,
         };
         let json = export_json(d(11, 20), "0.1.0", &[habit], &[stale]);
         assert!(
-            json.contains("\"level\": \"elite\", \"version\": \"version-uuid\""),
+            json.contains(
+                "\"level\": \"elite\", \"version\": \"00000000-0000-0000-0000-000000000007\""
+            ),
             "{json}"
         );
     }

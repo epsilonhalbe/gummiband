@@ -4,6 +4,7 @@
 use std::future::Future;
 
 use chrono::NaiveDate;
+use uuid::Uuid;
 
 use crate::{
     ArchiveError, Cadence, Cell, CheckInError, Direction, Error, FormField, Habit, HabitDraft,
@@ -654,7 +655,8 @@ async fn habits_and_versions_get_distinct_stable_uuids<P: Persistence>(h: Habits
     let all = |hs: &[&Habit]| -> Vec<String> {
         hs.iter()
             .flat_map(|x| {
-                std::iter::once(x.uuid.clone()).chain(x.versions.iter().map(|v| v.uuid.clone()))
+                std::iter::once(x.id.0.to_string())
+                    .chain(x.versions.iter().map(|v| v.id.0.to_string()))
             })
             .collect()
     };
@@ -674,11 +676,11 @@ async fn habits_and_versions_get_distinct_stable_uuids<P: Persistence>(h: Habits
         text: "extra".into(),
     });
     let updated = h.update_habit(edit, day(22)).await.unwrap();
-    assert_eq!(updated.uuid, a.uuid);
+    assert_eq!(updated.id, a.id);
     for (old, new) in a.versions.iter().zip(&updated.versions) {
-        assert_eq!(old.uuid, new.uuid);
+        assert_eq!(old.id, new.id);
     }
-    let extra = &updated.versions.last().unwrap().uuid;
+    let extra = &updated.versions.last().unwrap().id.0.to_string();
     assert!(is_uuid_v4(extra) && !before.contains(extra));
     // Reading it back gives the same ids.
     let w = h.window(Cadence::Daily, day(22)).await.unwrap();
@@ -810,7 +812,7 @@ async fn archiving_needs_a_known_habit_and_version<P: Persistence>(h: Habits<P>)
     let a = h.save_habit(draft("A"), day(22)).await.unwrap();
     let b = h.save_habit(draft("B"), day(22)).await.unwrap();
     assert_eq!(
-        h.archive_version(HabitId(999), version(&a, Level::Mini))
+        h.archive_version(HabitId(Uuid::from_u128(999)), version(&a, Level::Mini))
             .await
             .unwrap_err(),
         Error::Archive(ArchiveError::UnknownHabit)
@@ -977,7 +979,7 @@ async fn versions_must_exist_and_match_the_level<P: Persistence>(h: Habits<P>) {
         h.check_in(a.id, p(22), Level::Mini, other, day(22)).await,
         CheckInError::UnknownVersion,
     );
-    let missing = crate::HabitId(999);
+    let missing = crate::HabitId(Uuid::from_u128(999));
     refused(
         h.clear(missing, p(22), day(22)).await,
         CheckInError::UnknownHabit,
@@ -1305,7 +1307,7 @@ async fn cadence_of_an_existing_habit_cannot_change<P: Persistence>(h: Habits<P>
 async fn editing_an_unknown_habit_or_version_is_rejected<P: Persistence>(h: Habits<P>) {
     let saved = h.save_habit(draft("Read"), day(22)).await.unwrap();
     let mut ghost = HabitEdit::from_habit(&saved);
-    ghost.id = HabitId(999);
+    ghost.id = HabitId(Uuid::from_u128(999));
     assert!(matches!(
         h.update_habit(ghost, day(22)).await,
         Err(Error::Invalid(_))
@@ -1395,7 +1397,7 @@ async fn streaks_belong_to_their_habit<P: Persistence>(h: Habits<P>) {
 
 async fn streak_of_an_unknown_habit_is_refused<P: Persistence>(h: Habits<P>) {
     refused(
-        h.streak(crate::HabitId(999), day(1)).await,
+        h.streak(crate::HabitId(Uuid::from_u128(999)), day(1)).await,
         CheckInError::UnknownHabit,
     );
 }
@@ -1668,8 +1670,12 @@ async fn setting_the_same_status_changes_nothing<P: Persistence>(h: Habits<P>) {
 
 async fn unknown_habit_status_is_refused<P: Persistence>(h: Habits<P>) {
     refused(
-        h.set_status(crate::HabitId(999), Status::Achieved, day(1))
-            .await,
+        h.set_status(
+            crate::HabitId(Uuid::from_u128(999)),
+            Status::Achieved,
+            day(1),
+        )
+        .await,
         CheckInError::UnknownHabit,
     );
 }

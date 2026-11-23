@@ -1,11 +1,16 @@
+use uuid::Uuid;
+
 use crate::period::{Cadence, Period};
 use crate::target::{Target, TargetChange, TargetDraft, target_in_effect};
 
+/// The stable identity of a habit, also its id in the export. Minted by the
+/// persistence adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct HabitId(pub i64);
+pub struct HabitId(pub Uuid);
 
+/// The stable identity of a version, also its id in the export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct VersionId(pub i64);
+pub struct VersionId(pub Uuid);
 
 /// How far the user went in a period.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -44,8 +49,6 @@ impl Level {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
     pub id: VersionId,
-    /// The stable identity used in the export; minted by the adapter.
-    pub uuid: String,
     pub level: Level,
     pub text: String,
     pub archived: bool,
@@ -191,8 +194,6 @@ pub struct StatusChange {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Habit {
     pub id: HabitId,
-    /// The stable identity used in the export; minted by the adapter.
-    pub uuid: String,
     pub title: String,
     pub why: String,
     pub what: String,

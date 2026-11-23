@@ -1,5 +1,7 @@
 use std::sync::Mutex;
 
+use uuid::Uuid;
+
 use crate::{
     ArchiveError, Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, Persistence,
     Status, StatusChange, StorageError, Version, VersionId,
@@ -7,8 +9,8 @@ use crate::{
 
 /// A deterministic id in UUID v4 shape: `kind` 1 for habits, 2 for versions.
 /// The sqlx adapter mints random ones; the fake stays reproducible.
-fn fake_uuid(kind: u32, n: i64) -> String {
-    format!("{kind:08x}-0000-4000-8000-{n:012x}")
+fn fake_uuid(kind: u32, n: usize) -> Uuid {
+    Uuid::from_u128((u128::from(kind) << 96) | (0x4000 << 64) | (0x8000 << 48) | n as u128)
 }
 
 #[derive(Default)]
@@ -20,11 +22,10 @@ pub struct MemoryPersistence {
 impl Persistence for MemoryPersistence {
     async fn insert_habit(&self, new: NewHabit) -> Result<Habit, StorageError> {
         let mut habits = self.habits.lock().unwrap();
-        let id = HabitId(habits.len() as i64 + 1);
-        let first_version = habits.iter().map(|h| h.versions.len()).sum::<usize>() as i64;
+        let id = HabitId(fake_uuid(1, habits.len() + 1));
+        let first_version = habits.iter().map(|h| h.versions.len()).sum::<usize>();
         let habit = Habit {
             id,
-            uuid: fake_uuid(1, id.0),
             title: new.title,
             why: new.why,
             what: new.what,
@@ -42,8 +43,7 @@ impl Persistence for MemoryPersistence {
                 .into_iter()
                 .enumerate()
                 .map(|(i, (level, text))| Version {
-                    id: VersionId(first_version + i as i64 + 1),
-                    uuid: fake_uuid(2, first_version + i as i64 + 1),
+                    id: VersionId(fake_uuid(2, first_version + i + 1)),
                     level,
                     text,
                     archived: false,
@@ -61,6 +61,10 @@ impl Persistence for MemoryPersistence {
             .filter(|h| h.cadence == cadence)
             .cloned()
             .collect())
+    }
+
+    async fn all_habits(&self) -> Result<Vec<Habit>, StorageError> {
+        Ok(self.habits.lock().unwrap().clone())
     }
 
     async fn habit(&self, id: HabitId) -> Result<Option<Habit>, StorageError> {
@@ -92,7 +96,7 @@ impl Persistence for MemoryPersistence {
 
     async fn update_habit(&self, update: HabitUpdate) -> Result<Habit, StorageError> {
         let mut habits = self.habits.lock().unwrap();
-        let mut next_version = habits.iter().map(|h| h.versions.len()).sum::<usize>() as i64;
+        let mut next_version = habits.iter().map(|h| h.versions.len()).sum::<usize>();
         let habit = habits
             .iter_mut()
             .find(|h| h.id == update.id)
@@ -111,8 +115,7 @@ impl Persistence for MemoryPersistence {
         for (level, text) in update.added {
             next_version += 1;
             habit.versions.push(Version {
-                id: VersionId(next_version),
-                uuid: fake_uuid(2, next_version),
+                id: VersionId(fake_uuid(2, next_version)),
                 level,
                 text,
                 archived: false,
