@@ -1,13 +1,16 @@
-//! The one set of progress symbols: a mini, plus and elite check-in and a
-//! missed period, as inline SVG. The progress chart uses them now; the habit
-//! strip and the check-in chips can reuse them. Every shape is drawn in a
-//! 10 by 10 box with `currentColor`, and sized by `1em`, so the surrounding
-//! font size and text colour decide how big and what colour a marker is.
+//! The one set of progress symbols, as inline SVG: a mini, plus and elite
+//! check-in, a missed period, and the pending, future and gap cells of the
+//! habit strip. The strip, the check-in chips and the Overview charts all
+//! draw them from here, so a shape looks the same everywhere (no font
+//! fallback picks a different glyph). Every shape is drawn in a 10 by 10 box
+//! with `currentColor`, and sized by `1em`, so the surrounding font size and
+//! text colour decide how big and what colour a marker is.
 
 use dioxus::prelude::*;
 use gummiband_core::chart::Lane;
+use gummiband_core::{Level, PeriodState};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum MarkerKind {
     /// Hollow triangle.
     Mini,
@@ -17,9 +20,34 @@ pub enum MarkerKind {
     Elite,
     /// Cross.
     Missed,
+    /// Ring: the current period, not checked in yet.
+    Pending,
+    /// Small dot: a period still to come.
+    Future,
+    /// Dash: a period before the habit started or while it was ended.
+    Gap,
 }
 
 impl MarkerKind {
+    #[cfg(test)]
+    pub const ALL: [MarkerKind; 7] = [
+        MarkerKind::Mini,
+        MarkerKind::Plus,
+        MarkerKind::Elite,
+        MarkerKind::Missed,
+        MarkerKind::Pending,
+        MarkerKind::Future,
+        MarkerKind::Gap,
+    ];
+
+    pub fn of_level(level: Level) -> MarkerKind {
+        match level {
+            Level::Mini => MarkerKind::Mini,
+            Level::Plus => MarkerKind::Plus,
+            Level::Elite => MarkerKind::Elite,
+        }
+    }
+
     pub fn of_lane(lane: Lane) -> MarkerKind {
         match lane {
             Lane::Missed => MarkerKind::Missed,
@@ -29,17 +57,40 @@ impl MarkerKind {
         }
     }
 
+    pub fn of_state(state: PeriodState) -> MarkerKind {
+        match state {
+            PeriodState::Done(level) => MarkerKind::of_level(level),
+            PeriodState::Missed => MarkerKind::Missed,
+            PeriodState::Pending => MarkerKind::Pending,
+            PeriodState::Future => MarkerKind::Future,
+            PeriodState::Gap => MarkerKind::Gap,
+        }
+    }
+
     /// The SVG path data in the 10 by 10 box.
     fn path(self) -> &'static str {
         match self {
             MarkerKind::Mini | MarkerKind::Plus => "M5 1.2 L9.2 8.6 L0.8 8.6 Z",
             MarkerKind::Elite => "M5 0.5 L9.5 5 L5 9.5 L0.5 5 Z",
             MarkerKind::Missed => "M2 2 L8 8 M8 2 L2 8",
+            MarkerKind::Pending => "M1.4 5 A3.6 3.6 0 1 0 8.6 5 A3.6 3.6 0 1 0 1.4 5 Z",
+            MarkerKind::Future => "M3.9 5 A1.1 1.1 0 1 0 6.1 5 A1.1 1.1 0 1 0 3.9 5 Z",
+            MarkerKind::Gap => "M2.5 5 L7.5 5",
         }
     }
 
     fn filled(self) -> bool {
-        matches!(self, MarkerKind::Plus | MarkerKind::Elite)
+        matches!(
+            self,
+            MarkerKind::Plus | MarkerKind::Elite | MarkerKind::Future
+        )
+    }
+
+    fn stroke_width(self) -> &'static str {
+        match self {
+            MarkerKind::Missed => "1.7",
+            _ => "1.3",
+        }
     }
 
     /// What a screen reader says for this symbol.
@@ -49,18 +100,23 @@ impl MarkerKind {
             MarkerKind::Plus => "plus",
             MarkerKind::Elite => "elite",
             MarkerKind::Missed => "missed",
+            MarkerKind::Pending => "pending",
+            MarkerKind::Future => "future",
+            MarkerKind::Gap => "gap",
         }
     }
 }
 
 /// One marker, `1em` square, in the current text colour. `label` is its
-/// accessible name.
+/// accessible name; `decorative` hides it from screen readers where visible
+/// text next to it already says the same (a level chip).
 #[component]
 pub fn Marker(
     kind: MarkerKind,
     label: String,
     #[props(default)] class: String,
     #[props(default)] style: String,
+    #[props(default)] decorative: bool,
 ) -> Element {
     let fill = if kind.filled() {
         "currentColor"
@@ -74,15 +130,78 @@ pub fn Marker(
             width: "1em",
             height: "1em",
             view_box: "0 0 10 10",
-            role: "img",
-            "aria-label": "{label}",
+            role: if decorative { "presentation" } else { "img" },
+            "aria-label": (!decorative).then_some(label),
+            "aria-hidden": decorative.then_some("true"),
             path {
                 d: kind.path(),
                 fill,
                 stroke: "currentColor",
-                stroke_width: if kind == MarkerKind::Missed { "1.7" } else { "1.3" },
+                stroke_width: kind.stroke_width(),
                 stroke_linejoin: "round",
                 stroke_linecap: "round",
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn every_period_state_has_a_shape() {
+        let states = [
+            PeriodState::Done(Level::Mini),
+            PeriodState::Done(Level::Plus),
+            PeriodState::Done(Level::Elite),
+            PeriodState::Missed,
+            PeriodState::Pending,
+            PeriodState::Future,
+            PeriodState::Gap,
+        ];
+        let kinds: HashSet<_> = states.into_iter().map(MarkerKind::of_state).collect();
+        assert_eq!(kinds.len(), states.len(), "two states share a shape");
+        assert_eq!(kinds, MarkerKind::ALL.into_iter().collect());
+    }
+
+    #[test]
+    fn every_level_has_a_shape_and_it_matches_its_chart_lane() {
+        let lanes = [Lane::Mini, Lane::Plus, Lane::Elite];
+        for (level, lane) in Level::ALL.into_iter().zip(lanes) {
+            assert_eq!(MarkerKind::of_level(level), MarkerKind::of_lane(lane));
+            assert_eq!(
+                MarkerKind::of_state(PeriodState::Done(level)),
+                MarkerKind::of_level(level)
+            );
+            assert_eq!(MarkerKind::of_level(level).name(), level.as_str());
+        }
+        assert_eq!(MarkerKind::of_lane(Lane::Missed), MarkerKind::Missed);
+    }
+
+    #[test]
+    fn every_shape_has_a_path_and_a_distinct_accessible_name() {
+        let names: HashSet<_> = MarkerKind::ALL.into_iter().map(MarkerKind::name).collect();
+        assert_eq!(names.len(), MarkerKind::ALL.len());
+        for kind in MarkerKind::ALL {
+            assert!(!kind.name().is_empty(), "{kind:?}");
+            assert!(kind.path().starts_with('M'), "{kind:?}");
+        }
+    }
+
+    /// Every path stays inside the 10 by 10 box, so all markers share one
+    /// optical size and baseline.
+    #[test]
+    fn every_path_fits_the_box() {
+        for kind in MarkerKind::ALL {
+            let numbers = kind
+                .path()
+                .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+                .filter(|s| !s.is_empty())
+                .map(|s| s.parse::<f64>().unwrap());
+            for n in numbers {
+                assert!((0.0..=10.0).contains(&n), "{kind:?}: {n}");
             }
         }
     }

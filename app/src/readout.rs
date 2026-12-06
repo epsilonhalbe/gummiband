@@ -75,12 +75,7 @@ pub fn ReadoutView() -> Element {
         }
     });
     let level = r.level.map_or("missed", |l| l.as_str());
-    let kind = match r.level {
-        None => MarkerKind::Missed,
-        Some(gummiband_core::Level::Mini) => MarkerKind::Mini,
-        Some(gummiband_core::Level::Plus) => MarkerKind::Plus,
-        Some(gummiband_core::Level::Elite) => MarkerKind::Elite,
-    };
+    let kind = r.level.map_or(MarkerKind::Missed, MarkerKind::of_level);
     let value = r.value.as_ref().map(|v| value_text(v.value, &v.unit));
     let target = r.target.as_ref().map(|t| {
         format!(
