@@ -120,12 +120,12 @@ The app has two screens behind a bottom navigation: **Habits** and **Overview**.
 - **Tabs** switch between daily, weekly and monthly. A floating **+** creates a habit.
 - One **card per active habit** of the selected cadence: title, streak badge (amber with "at risk" after one tolerated miss) and an Edit button. Habits are rows.
 - Each card has a **horizontally scrollable strip of the 15 periods**, centred on the current one, with the period's day letter and number (or week or month label) above each cell.
-- **Cell symbols:** △ mini, ▲ plus, ◆ elite, ✕ missed, ○ pending, · future, – gap.
+- **Cell symbols:** △ mini, ▲ plus, ◆ elite, ✕ missed, ○ pending, · future, – gap. They are drawn as inline SVG from one shape table (`app/src/marker.rs`), not as font glyphs, so the strip, the check-in chips and the Overview charts show the same shape at the same size and baseline; each carries its name (mini, plus, elite, missed, pending, future, gap) as accessible label.
 - **Ended habits** (achieved or abandoned) sit in a collapsible "Ended habits" list per cadence with a Reactivate action, kept out of the tracking view.
 - There is **no overall "showed up" row**; the per-habit strips make it redundant.
 
 **Check-in (tap a cell).** The check-in expands inline under the card and **saves on every tap**:
-1. Level chips: mini, plus, elite.
+1. Level chips: mini, plus, elite, each with its symbol.
 2. Version chips for that level (active versions; an archived version stays visible only if it is already selected). For a tracked habit the mini chips start with "Log <tracker name>". Picking it without a value saves nothing yet: it is selected, the value stepper shows with "Enter your <tracker name> to check in.", and the first value saves the check-in. Tapping the Mini level chip picks it when a value is already entered, otherwise the user's own first mini (or waits for the value when it is the only mini).
 3. If the habit has a tracker: a value stepper (− and + in steps of 0.5, plus a number input; − and + are disabled while the field is empty, so a tap never records a made-up value) showing the **target in effect for the period being edited** and a "target hit" marker. Backfilling an old week shows the old target.
 4. Clear and Done.
