@@ -1,0 +1,667 @@
+<title>Gummiband habit card prototype</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<!-- PROTOTYPE, throwaway. Question: does the habit card read better with
+     (1) one version per row, (2) a single-hue palette, (3) achieve/abandon as
+     check/x icons on the card instead of inside Edit?
+     Palette chosen: cerulean (other ramps kept in the CSS for reference).
+     Round 2 decided: Overview charts coloured by level, missed X in red-orange.
+     Round 3 decided: footer row "✓ Achieved / ✕ Abandon" with in-card confirm.
+     Round 4: the items (versions) in the check-in panel. Four layouts,
+     switchable with the bottom bar, ←/→, or #combo #radio #list #inline #all.
+     #combo = #all (every level at once, no chips) + value-in-row of #inline.
+     #list-in = #list + value in row; #list-all = the same lists, one per level, no chips. -->
+<style>
+/* Layout: phone-width column, app chrome (tabs, cards, dock) as in the real app. */
+:root {
+  --h50:#eef0ff; --h100:#dfe2ff; --h200:#c3c8fb; --h400:#7c83e8; --h600:#4a4fc4; --h700:#3a3da0; --h900:#1f2056;
+  --ink:#1c1d2e; --muted:#6b6d80; --line:#e4e5ee; --surface:#ffffff; --ground:#f7f7fb;
+  --miss:#e0592a;
+  --risk-bg:#fff5de; --risk-line:#efc66b; --risk-ink:#7a4d00; --risk-strong:#ffe6a8;
+  --broken-bg:#fdece5; --broken-line:#f0b49c; --broken-ink:#a8381a; --broken-strong:#f9d3c3;
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+:root[data-pal="blue"] {
+  --h50:#ebf1fb; --h100:#d6e2f6; --h200:#adc4ec; --h400:#5b84cf; --h600:#2f5aa8; --h700:#244684; --h900:#122445;
+  --ink:#161e2c; --muted:#626c7c; --line:#e1e6ee; --ground:#f6f8fb;
+}
+:root[data-pal="cerulean"] {
+  --h50:#e8f4f9; --h100:#d0e8f2; --h200:#a3cfe3; --h400:#4a9cc0; --h600:#1f6f94; --h700:#185873; --h900:#0c2e3d;
+  --ink:#13222a; --muted:#5c6d75; --line:#dee7ec; --ground:#f5f9fb;
+}
+:root[data-pal="teal"] {
+  --h50:#e9f6f4; --h100:#d2ece8; --h200:#a6d8d1; --h400:#4fa89c; --h600:#227a6f; --h700:#1a5f57; --h900:#0d322e;
+  --ink:#142523; --muted:#5f716e; --line:#dfe8e6; --ground:#f5f9f8;
+}
+:root[data-pal="plum"] {
+  --h50:#f6eef6; --h100:#ecdcec; --h200:#d8b9d7; --h400:#a86aa5; --h600:#7a3f78; --h700:#5f2f5d; --h900:#321831;
+  --ink:#24161f; --muted:#75646f; --line:#ece2ea; --ground:#faf6f9;
+}
+* { box-sizing: border-box; }
+body { background: var(--ground); color: var(--ink); font-family: var(--font); font-size: 15px; }
+.app { max-width: 430px; margin: 0 auto; padding-block: 12px 140px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--h600); outline-offset: 2px; }
+
+.tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+.tab { background: none; border: 0; padding: 10px 2px; color: var(--muted); border-bottom: 3px solid transparent; }
+.tab.on { color: var(--h900); border-color: var(--h600); font-weight: 600; }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 14px; }
+.head { display: flex; align-items: center; gap: 8px; }
+.title { font-size: 20px; font-weight: 700; margin: 0; flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.streak { font-size: 13px; font-weight: 600; background: var(--h50); color: var(--h700); border-radius: 999px; padding: 2px 9px; }
+.icon { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface);
+  display: grid; place-items: center; color: var(--h700); }
+.icon svg { width: 18px; height: 18px; }
+.icon:hover { background: var(--h50); }
+.icon.x { color: var(--muted); }
+.edit { background: none; border: 0; color: var(--h700); font-weight: 600; padding: 6px 8px; }
+
+.confirm { margin-top: 10px; border-radius: 10px; padding: 10px 12px; background: var(--h50); border: 1px solid var(--h200);
+  display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.confirm p { margin: 0; color: var(--muted); font-size: 13px; }
+.confirm .row { display: flex; gap: 8px; justify-content: flex-end; }
+
+.strip { display: flex; gap: 6px; overflow-x: auto; padding: 12px 0 4px; }
+.cell { flex: 0 0 48px; display: flex; flex-direction: column; align-items: center; gap: 2px; background: none; border: 0; padding: 0; }
+.cell small { font-size: 11px; color: var(--muted); }
+.cell span { font-size: 12px; }
+.box { margin-top: 3px; width: 38px; height: 38px; border-radius: 9px; border: 1px solid var(--line); display: grid; place-items: center; font-size: 18px; }
+.box.today { border: 2px solid var(--h600); }
+.box.done { background: var(--h50); border-color: var(--h200); }
+.card .box:not(.done):not(.missed) { background: var(--surface); }
+.box.today.done { border-color: var(--h600); }
+.card.is-risk { background: var(--risk-bg); border-color: var(--risk-line); }
+.card.is-broken { background: var(--broken-bg); border-color: var(--broken-line); }
+:root[data-cs="strong"] .card.is-risk { background: var(--risk-strong); }
+:root[data-cs="strong"] .card.is-broken { background: var(--broken-strong); }
+.streak.is-risk { background: var(--risk-line); color: var(--risk-ink); }
+.streak.is-broken { background: var(--miss); color: #fff; }
+.modal { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
+  padding: env(safe-area-inset-top, 0px) max(24px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(24px, env(safe-area-inset-left, 0px)); }
+.modal[hidden] { display: none; }
+.backdrop { position: absolute; inset: 0; background: rgb(12 46 61 / .45); }
+.modal-box { position: relative; width: min(100%, 360px); margin: 0; background: var(--surface); border: 0; border-radius: 16px;
+  padding: 20px; gap: 10px; box-shadow: 0 18px 40px rgb(0 0 0 / .25); }
+.modal-box strong { font-size: 17px; }
+.modal-box p { font-size: 14px; }
+@media (prefers-reduced-motion: no-preference) { .modal-box { animation: pop .14s ease-out; } @keyframes pop { from { transform: scale(.96); opacity: 0; } } }
+.card .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.card .strip { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 8px 6px; margin-top: 10px; }
+.card.is-risk .panel, .card.is-risk .strip, .card.is-risk .ghost { border-color: var(--risk-line); }
+.card.is-broken .panel, .card.is-broken .strip, .card.is-broken .ghost { border-color: var(--broken-line); }
+.card .ghost { background: var(--surface); border: 1px solid var(--line); }
+.card .ghost:hover { filter: brightness(.97); }
+.card .foot { border-top: 0; }
+.status-line { margin: 8px 0 0; font-size: 13px; font-weight: 600; }
+.status-line.is-risk { color: var(--risk-ink); } .status-line.is-broken { color: var(--broken-ink); }
+.box.missed { background: color-mix(in srgb, var(--miss) 13%, var(--surface)); border-color: color-mix(in srgb, var(--miss) 40%, var(--surface)); }
+.box.today.missed { border-color: var(--h600); }
+.box.sel { box-shadow: 0 0 0 3px var(--h200); }
+.m-mini { color: var(--h400); } .m-plus { color: var(--h600); } .m-elite { color: var(--h900); }
+.m-gap, .m-future, .m-pending { color: var(--muted); }
+.m-missed { color: var(--miss); }
+.m-gap, .m-future { opacity: .5; }
+
+.panel { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.date { font-size: 13px; color: var(--muted); }
+.levels { display: grid; grid-template-columns: repeat(3, 1fr) 44px; gap: 6px; }
+.lvl.clr { padding: 9px 0; }
+.lvl.clr svg { width: 16px; height: 16px; color: var(--miss); }
+.lvl.clr:disabled { opacity: .35; cursor: default; }
+.lvl { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 4px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--surface); font-weight: 600; font-size: 14px; color: var(--h900); }
+.lvl.on { background: var(--h600); border-color: var(--h600); color: #fff; }
+.lvl.on svg { color: #fff; }
+.versions { display: flex; flex-direction: column; gap: 6px; }
+.ver { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 11px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--surface); }
+.ver .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--h200); flex: 0 0 auto; display: grid; place-items: center; }
+.ver.on { border-color: var(--h400); background: var(--h50); }
+.ver.on .dot { border-color: var(--h600); }
+.ver.on .dot::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--h600); }
+.ver .txt { flex: 1; min-width: 0; }
+.ver .tag { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--h700);
+  background: var(--h100); border-radius: 999px; padding: 2px 8px; }
+.stepper { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.stepper input { width: 80px; text-align: center; padding: 7px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.sq { width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); }
+.hint { font-size: 13px; color: var(--muted); margin: 0; }
+.target { font-size: 13px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.badge { font-size: 12px; border-radius: 999px; padding: 2px 9px; background: var(--h100); color: var(--h900); font-weight: 600; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; }
+.btn { padding: 8px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-weight: 600; }
+.btn.primary { background: var(--h600); border-color: var(--h600); color: #fff; }
+.btn.danger { background: var(--h900); border-color: var(--h900); color: #fff; }
+
+.fab { position: fixed; right: max(24px, calc(50% - 190px)); bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  width: 56px; height: 56px; border-radius: 50%; border: 0; background: var(--h600); color: #fff; font-size: 28px; box-shadow: 0 6px 16px rgb(0 0 0 / .18); }
+.dock { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--line);
+  display: flex; justify-content: space-around; padding: 10px 0 calc(10px + env(safe-area-inset-bottom, 0px)); padding-bottom: calc(46px + env(safe-area-inset-bottom, 0px)); }
+.dock button { background: none; border: 0; font-size: 13px; color: var(--muted); padding: 4px 20px; } .dock button.on { color: var(--h900); font-weight: 600; }
+#overview { margin-inline: calc(-1 * max(16px, env(safe-area-inset-left, 0px))); }
+.ov-scroll { overflow-x: auto; }
+.ov-inner { display: flex; flex-direction: column; gap: 8px; }
+.ov-head { position: sticky; left: 0; width: min(100vw, 430px); padding: 4px 16px; display: flex; gap: 6px; }
+.chip { padding: 5px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-weight: 600; font-size: 13px; }
+.chip.on { background: var(--h600); border-color: var(--h600); color: #fff; }
+.ov-card { background: var(--surface); border-block: 1px solid var(--line); padding-bottom: 4px; }
+.ov-title { position: sticky; left: 0; width: min(100vw, 430px); display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 6px 16px; font-size: 14px; }
+.ov-title b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-title small { font-size: 12px; white-space: nowrap; }
+.ov-row { display: flex; }
+.ov-axis { position: sticky; left: 0; z-index: 1; background: var(--surface); flex: 0 0 40px; }
+.ov-axis.ground { background: var(--ground); }
+.ov-note { font-size: 13px; color: var(--muted); padding: 4px 16px 0; margin: 0; max-width: 430px; }
+.export { margin: 8px 16px 0; width: calc(100% - 32px); max-width: 398px; }
+.vlist { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.vrow { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 12px; background: var(--surface); border: 0; border-top: 1px solid var(--line); }
+.vrow:first-child { border-top: 0; }
+.vrow.on { color: var(--h700); font-weight: 600; background: var(--h50); }
+.vrow .txt { flex: 1; min-width: 0; }
+.tick { width: 18px; height: 18px; flex: 0 0 18px; color: var(--h600); }
+.tick svg { width: 18px; height: 18px; }
+.crow { flex-direction: column; align-items: stretch; cursor: pointer; }
+.crow .txt { flex: 1; min-width: 0; }
+.crow .inrow { font-weight: 400; color: var(--ink); }
+.in-hint { margin: 6px 0 0; font-weight: 400; }
+.irow { flex-direction: column; align-items: stretch; cursor: pointer; }
+.irow-top { display: flex; align-items: center; gap: 10px; }
+.inrow { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--h200); cursor: auto; }
+.inrow input { flex: 1; min-width: 0; background: var(--surface); }
+.groups { display: flex; flex-direction: column; gap: 12px; }
+.grp { display: flex; flex-direction: column; gap: 6px; }
+.grp-h { font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--h700); display: flex; align-items: center; gap: 6px; }
+.foot { display: flex; justify-content: flex-end; gap: 4px; margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }
+.ghost { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 6px 10px; border-radius: 8px;
+  color: var(--h700); font-size: 13px; font-weight: 600; }
+.ghost svg { width: 15px; height: 15px; }
+.ghost.x svg { color: var(--miss); }
+.ghost:hover { background: var(--h50); }
+.icon.hold { position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+.icon.hold::before { content: ""; position: absolute; inset: 0; background: var(--h100); transform: scaleY(0); transform-origin: bottom; }
+.icon.x.hold::before { background: color-mix(in srgb, var(--miss) 22%, transparent); }
+.icon.hold svg { position: relative; }
+.icon.hold.holding::before { transform: scaleY(1); transition: transform .9s linear; }
+.hold-hint { margin: 6px 0 0; text-align: right; }
+.swipe-wrap { position: relative; margin-bottom: 14px; border-radius: 14px; overflow: hidden; }
+.swipe-wrap .card { margin: 0; position: relative; z-index: 1; transition: transform .2s ease; }
+.swipe-wrap .card.shifted { transform: translateX(-132px); }
+.swipe-handle { touch-action: pan-y; cursor: grab; }
+.grip { color: var(--h200); font-weight: 700; letter-spacing: -2px; }
+.tray { position: absolute; top: 0; right: 0; bottom: 0; width: 132px; display: flex; }
+.tray-btn { flex: 1; border: 0; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 11px; font-weight: 600; }
+.tray-btn svg { width: 22px; height: 22px; }
+.tray-btn.ok { background: var(--h600); } .tray-btn.no { background: var(--miss); }
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(100px + env(safe-area-inset-bottom, 0px)); z-index: 40;
+  background: var(--h900); color: #fff; border-radius: 10px; padding: 10px 14px; font-size: 14px; display: flex; gap: 12px; align-items: center; white-space: nowrap; }
+.toast button { background: none; border: 0; color: var(--h200); font-weight: 700; }
+.btn.danger { background: var(--miss); border-color: var(--miss); }
+.ended { font-size: 14px; color: var(--muted); margin-top: 8px; }
+.ended b { color: var(--ink); }
+
+/* prototype switcher: deliberately not part of the design */
+.proto { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(6px + env(safe-area-inset-bottom, 0px)); z-index: 50;
+  display: flex; align-items: center; gap: 6px; background: #111; color: #fff; border-radius: 999px; padding: 4px 6px;
+  font: 600 12px/1 system-ui, sans-serif; box-shadow: 0 4px 14px rgb(0 0 0 / .35); white-space: nowrap; }
+.proto button { background: #333; border: 0; color: #fff; width: 26px; height: 26px; border-radius: 50%; }
+.proto .sw { display: inline-flex; gap: 2px; }
+.proto .sw i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+@media (prefers-reduced-motion: no-preference) { .ver, .lvl, .box { transition: background .12s, border-color .12s; } }
+</style>
+
+<div class="app">
+<div id="habits" hidden>
+  <div class="tabs"><button class="tab on" id="t-d">Daily</button><button class="tab" id="t-w">Weekly</button><button class="tab" id="t-m">Monthly</button></div>
+  <div id="cards"></div>
+  <div class="ended" id="ended"></div>
+</div>
+<div id="overview"></div>
+</div>
+<button class="fab" id="fab" aria-label="Create habit" hidden>+</button>
+<div class="dock"><button id="nav-habits">Habits</button><button id="nav-overview" class="on">Overview</button></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<div class="modal" id="modal" hidden></div>
+<div class="proto" role="toolbar" aria-label="Prototype variant switcher">
+  <button id="prev" aria-label="Previous variant">‹</button>
+  <span id="plabel"></span>
+  <button id="next" aria-label="Next chart style">›</button>
+</div>
+
+<script>
+const PALETTES = [["blue","Blue"],["cerulean","Cerulean"],["indigo","Indigo"],["teal","Teal"],["plum","Plum"]];
+const PATH = {
+  mini:"M5 1.2 L9.2 8.6 L0.8 8.6 Z", plus:"M5 1.2 L9.2 8.6 L0.8 8.6 Z", elite:"M5 0.5 L9.5 5 L5 9.5 L0.5 5 Z",
+  missed:"M2 2 L8 8 M8 2 L2 8", pending:"M1.4 5 A3.6 3.6 0 1 0 8.6 5 A3.6 3.6 0 1 0 1.4 5 Z",
+  future:"M3.9 5 A1.1 1.1 0 1 0 6.1 5 A1.1 1.1 0 1 0 3.9 5 Z", gap:"M2.5 5 L7.5 5"
+};
+const FILLED = { plus:1, elite:1, future:1 };
+const marker = k => `<svg class="m-${k}" width="1em" height="1em" viewBox="0 0 10 10" aria-hidden="true"><path d="${PATH[k]}" fill="${FILLED[k]?"currentColor":"none"}" stroke="currentColor" stroke-width="${k==="missed"?1.7:1.3}" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+const CHECK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
+const CROSS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
+const LEVELS = ["mini","plus","elite"];
+const LABEL = { mini:"Mini", plus:"Plus", elite:"Elite" };
+const DAYS = [["T",1],["W",2],["T",3],["F",4],["S",5],["S",6],["M",7],["T",8]];
+const TODAY = 6;
+
+// Example habits, mirroring the app's own evidence screenshots.
+const habits = [
+  { id:"read", title:"Read", streak:3, tracker:null, status:"active",
+    versions:[
+      {id:"r1",level:"mini",text:"Read one page"},
+      {id:"r2",level:"mini",text:"Read the blurb of the next book"},
+      {id:"r3",level:"plus",text:"Read ten pages"},
+      {id:"r4",level:"plus",text:"Read one chapter"},
+      {id:"r5",level:"elite",text:"Read for an hour, phone in another room"}],
+    cells:{1:"gap",2:"mini",3:"missed",4:"plus",5:"elite",6:{level:"plus",version:"r3"},7:"future",8:"future"} },
+  { id:"weigh", title:"Weigh in", streak:5, tracker:{name:"Weight",unit:"kg"}, target:"≤ 80 kg since 1 Dec", status:"active",
+    versions:[
+      {id:"w0",level:"mini",text:"Log weight",log:true},
+      {id:"w1",level:"mini",text:"Step on the scale"},
+      {id:"w2",level:"plus",text:"Weigh before breakfast"},
+      {id:"w3",level:"elite",text:"Weigh, then a 20 minute walk"}],
+    cells:{1:"mini",2:"plus",3:"plus",4:"mini",5:"missed",6:"pending",7:"future",8:"future"} },
+  { id:"stretch", title:"Stretch", streak:0, tracker:null, status:"active",
+    versions:[
+      {id:"s1",level:"mini",text:"One stretch"},
+      {id:"s2",level:"plus",text:"Ten minute routine"},
+      {id:"s3",level:"elite",text:"Full yoga session"}],
+    cells:{1:"mini",2:"plus",3:"mini",4:"missed",5:"missed",6:"pending",7:"future",8:"future"} }
+];
+
+// Streak per the glossary: one miss is tolerated (at risk), two in a row reset
+// it (broken, if there was a streak). A done period clears both. Gaps skipped.
+function health(h) {
+  let count = 0, miss = 0, risk = false, broken = false;
+  // While the check-in panel is open the card keeps its last logged state;
+  // Done (or closing the panel) logs it.
+  const cells = ui.dirty[h.id] ? h.snap : h.cells;
+  for (let d = 1; d <= TODAY; d++) {
+    const c = cells[d], s = typeof c === "string" ? c : (c ? c.level : "future");
+    if (LEVELS.includes(s)) { count++; miss = 0; risk = false; broken = false; }
+    else if (s === "missed") {
+      miss++;
+      if (miss >= 2) { broken = broken || count > 0; count = 0; risk = false; }
+      else if (count > 0) risk = true;
+    }
+  }
+  return { count, risk, broken, cls: broken ? "is-broken" : risk ? "is-risk" : "" };
+}
+
+const ui = { open:{ weigh:6 }, shown:{ weigh:"mini" }, chosen:{ weigh:"w0" }, value:{ weigh:null }, confirm:{}, dirty:{}, hint:{}, tray:{}, variant:"footer", items:"list-in", cs:"soft" };
+
+// End a habit at once and offer Undo (hold and swipe variants).
+let toastTimer;
+function endNow(id, status) {
+  const h = habits.find(x => x.id === id); h.status = status; ui.tray[id] = false;
+  const t = document.getElementById("toast");
+  t.innerHTML = `${h.title} ${status === "achieved" ? "marked achieved" : "abandoned"}. <button data-act="undo" data-h="${id}">Undo</button>`;
+  t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 5000);
+  render();
+}
+
+function cellState(h, d) { const c = h.cells[d]; return typeof c === "string" ? c : (c ? c.level : "future"); }
+
+function render() {
+  setTimeout(renderModal);
+  document.getElementById("cards").innerHTML = habits.filter(h => h.status === "active").map(card).join("") ||
+    `<p class="hint">No daily habits yet. Tap + to create one.</p>`;
+  const ended = habits.filter(h => h.status !== "active");
+  document.getElementById("ended").innerHTML = ended.length ? `Ended habits (${ended.length}): ` +
+    ended.map(h => `<b>${h.title}</b> ${h.status} <button class="btn" data-act="react" data-h="${h.id}">Reactivate</button>`).join(" ") : "";
+}
+
+function card(h) {
+  const conf = ui.confirm[h.id], v = ui.variant;
+  const icons = v === "icons" || v === "hold";
+  const hold = v === "hold" ? "hold" : "";
+  const askAct = v === "hold" ? "" : `data-act="ask"`;
+  const hs = health(h);
+  const inner = `<div class="card ${hs.cls} ${v === "swipe" && ui.tray[h.id] ? "shifted" : ""}" data-card="${h.id}">
+    <div class="head ${v === "swipe" ? "swipe-handle" : ""}" data-h="${h.id}">
+      <h2 class="title">${h.title} <span class="streak ${hs.cls}">🔥 ${hs.count}${hs.risk ? " at risk" : ""}</span></h2>
+      ${icons ? `<button class="icon ${hold}" ${askAct} data-h="${h.id}" data-s="achieved" aria-label="Mark ${h.title} achieved">${CHECK}</button>
+      <button class="icon x ${hold}" ${askAct} data-h="${h.id}" data-s="abandoned" aria-label="Abandon ${h.title}">${CROSS}</button>` : ""}
+      ${v === "swipe" ? `<span class="grip" aria-hidden="true">‹‹</span>` : ""}
+      <button class="edit">Edit</button>
+    </div>
+    ${ui.cs === "line" && hs.cls ? `<p class="status-line ${hs.cls}">${hs.risk ? "One more miss resets the streak. Check in today to keep it." : "Streak broken by two misses in a row. Check in today to start again."}</p>` : ""}
+    ${ui.hint[h.id] ? `<p class="hint hold-hint">Hold to ${ui.hint[h.id] === "achieved" ? "mark achieved" : "abandon"}.</p>` : ""}
+    ${v !== "footer" ? confirmBox(h, conf) : ""}
+    ${cardBody(h)}
+    ${v === "footer" ? `${confirmBox(h, conf)}<div class="foot">
+      <button class="ghost" data-act="ask" data-h="${h.id}" data-s="achieved">${CHECK} Achieved</button>
+      <button class="ghost x" data-act="ask" data-h="${h.id}" data-s="abandoned">${CROSS} Abandon</button></div>` : ""}
+  </div>`;
+  if (v !== "swipe") return inner;
+  return `<div class="swipe-wrap"><div class="tray">
+    <button class="tray-btn ok" data-act="end-now" data-h="${h.id}" data-s="achieved" aria-label="Mark ${h.title} achieved">${CHECK}<span>Achieved</span></button>
+    <button class="tray-btn no" data-act="end-now" data-h="${h.id}" data-s="abandoned" aria-label="Abandon ${h.title}">${CROSS}<span>Abandon</span></button>
+  </div>${inner}</div>`;
+}
+
+// The confirm is now a modal (rendered by renderModal); the in-card box is off.
+function confirmBox() { return ""; }
+function renderModal() {
+  const h = habits.find(x => ui.confirm[x.id]), m = document.getElementById("modal");
+  if (!h) { m.hidden = true; m.innerHTML = ""; return; }
+  const conf = ui.confirm[h.id];
+  m.hidden = false;
+  m.innerHTML = `<div class="backdrop" data-act="cancel" data-h="${h.id}"></div>${modalBox(h, conf)}`;
+  m.querySelector(".modal-box .btn").focus();
+}
+function modalBox(h, conf) {
+  return `<div class="confirm modal-box" role="alertdialog" aria-modal="true">
+      <strong>${conf === "achieved" ? `Mark ${h.title} achieved?` : `Abandon ${h.title}?`}</strong>
+      <p>Today no longer accepts check-ins. You can reactivate it later from Ended habits.</p>
+      <div class="row"><button class="btn" data-act="cancel" data-h="${h.id}">Cancel</button>
+      <button class="btn ${conf === "achieved" ? "primary" : "danger"}" data-act="end" data-h="${h.id}">${conf === "achieved" ? "Achieved" : "Abandon"}</button></div>
+    </div>`;
+}
+
+function cardBody(h) {
+  return `<div class="strip">${DAYS.map(([w,d]) => {
+      // The strip, like the tint, shows the last logged state until Done.
+      const s = loggedState(h,d), done = LEVELS.includes(s);
+      return `<button class="cell" data-act="cell" data-h="${h.id}" data-d="${d}"><small>${w}</small><span>${d}</span>
+        <div class="box ${d===TODAY?"today":""} ${done?"done":""} ${s==="missed"?"missed":""} ${ui.open[h.id]===d?"sel":""}">${marker(s)}</div></button>`;
+    }).join("")}</div>
+    ${ui.open[h.id] ? panel(h, ui.open[h.id]) : ""}`;
+}
+
+function panel(h, d) {
+  const s = cellState(h, d);
+  if (s === "future" || s === "gap") return `<div class="panel"><p class="hint">${s === "future" ? "This day hasn't come yet." : "The habit wasn't running on this day."}</p>
+    <div class="actions"><button class="btn" data-act="close" data-h="${h.id}">Close</button></div></div>`;
+  const level = ui.shown[h.id] || (LEVELS.includes(s) ? s : null);
+  const saved = h.cells[d] && h.cells[d].version;
+  const chosen = ui.chosen[h.id] || saved;
+  const chosenV = h.versions.find(v => v.id === chosen);
+  const val = ui.value[h.id];
+  return `<div class="panel">
+    <div class="date">${["","Tue","Wed","Thu","Fri","Sat","Sun","Mon","Tue"][d]} ${d} Dec</div>
+    ${itemsBlock(h, level, chosen, val)}
+    ${h.tracker && chosenV && chosenV.log && val == null && ui.items !== "list-in" ? `<p class="hint">Enter your ${h.tracker.name} to check in.</p>` : ""}
+    ${h.tracker && chosenV && ui.items !== "list-in" && !(["inline", "combo", "list-all"].includes(ui.items) && chosenV.log) ? `<div class="stepper">${h.tracker.name}
+      <button class="sq" data-act="step" data-h="${h.id}" data-by="-0.5" ${val==null?"disabled":""}>−</button>
+      <input id="val-${h.id}" inputmode="decimal" value="${val ?? ""}" data-h="${h.id}">
+      <button class="sq" data-act="step" data-h="${h.id}" data-by="0.5" ${val==null?"disabled":""}>+</button>
+      <span class="hint">${h.tracker.unit}</span></div>` : ""}
+    ${h.target ? `<div class="target">Target ${h.target} ${val!=null ? `<span class="badge">${val<=80?"target hit":"not hit"}</span>`:""}</div>` : ""}
+    ${level ? `<div class="actions"><button class="btn primary" data-act="close" data-h="${h.id}">Done</button></div>` : ""}
+  </div>`;
+}
+
+// The items under the level chips, in four layouts (prototype round 4).
+function itemsBlock(h, level, chosen, val) {
+  const it = ui.items;
+  const vs = l => h.versions.filter(v => v.level === l);
+  const tag = v => v.log ? `<span class="tag">tracker</span>` : "";
+  const attrs = v => `data-act="ver" data-h="${h.id}" data-v="${v.id}"`;
+  const chips = `<div class="levels">${LEVELS.map(l => `<button class="lvl ${level===l?"on":""}" data-act="lvl" data-h="${h.id}" data-l="${l}">${marker(l)} ${LABEL[l]}</button>`).join("")}<button class="lvl clr" data-act="clear" data-h="${h.id}" aria-label="Clear check-in" ${level ? "" : "disabled"}>${CROSS}</button></div>`;
+  if (it === "radio") return chips + (level ? `<div class="versions">${vs(level).map(v =>
+    `<button class="ver ${chosen===v.id?"on":""}" ${attrs(v)}><span class="dot"></span><span class="txt">${v.text}</span>${tag(v)}</button>`).join("")}</div>` : "");
+  if (it === "list") return chips + (level ? `<div class="vlist">${vs(level).map(v =>
+    `<button class="vrow ${chosen===v.id?"on":""}" ${attrs(v)}><span class="txt">${v.text}</span>${tag(v)}<span class="tick">${chosen===v.id?CHECK:""}</span></button>`).join("")}</div>` : "");
+  // List rows (option 2) with the value inside the picked tracker row (option 3).
+  const listRows = items => `<div class="vlist">${items.map(v => { const on = chosen === v.id;
+    return `<div class="vrow crow ${on?"on":""}" role="button" tabindex="0" ${attrs(v)}>
+      <div class="irow-top"><span class="txt">${v.text}</span>${tag(v)}<span class="tick">${on?CHECK:""}</span></div>
+      ${on && v.log && h.tracker ? `<div class="stepper inrow">
+        <button class="sq" data-act="step" data-h="${h.id}" data-by="-0.5" ${val==null?"disabled":""}>−</button>
+        <input id="val-l-${h.id}" inputmode="decimal" placeholder="${h.tracker.name}" value="${val ?? ""}" data-h="${h.id}">
+        <button class="sq" data-act="step" data-h="${h.id}" data-by="0.5" ${val==null?"disabled":""}>+</button>
+        <span class="hint">${h.tracker.unit}</span></div>${val == null ? `<p class="hint in-hint">Enter your ${h.tracker.name.toLowerCase()} to check in.</p>` : ""}` : ""}
+    </div>`; }).join("")}</div>`;
+  if (it === "list-in") return chips + (level ? listRows(vs(level)) : "");
+  if (it === "list-all") return `<div class="groups">${LEVELS.filter(l => vs(l).length).map(l => `<div class="grp">
+    <div class="grp-h">${marker(l)} ${LABEL[l]}</div>${listRows(vs(l))}</div>`).join("")}</div>`;
+  // combo = 3 + 4: no level chips, every item grouped under its level, value inside the picked row.
+  if (it === "combo") return `<div class="groups">${LEVELS.filter(l => vs(l).length).map(l => `<div class="grp">
+    <div class="grp-h">${marker(l)} ${LABEL[l]}</div>
+    ${vs(l).map(v => { const on = chosen === v.id;
+    return `<div class="ver irow ${on?"on":""}" role="button" tabindex="0" ${attrs(v)}>
+      <div class="irow-top"><span class="dot"></span><span class="txt">${v.text}</span>${tag(v)}</div>
+      ${on && v.log && h.tracker ? `<div class="stepper inrow">
+        <button class="sq" data-act="step" data-h="${h.id}" data-by="-0.5" ${val==null?"disabled":""}>−</button>
+        <input id="val-c-${h.id}" inputmode="decimal" placeholder="${h.tracker.name}" value="${val ?? ""}" data-h="${h.id}">
+        <button class="sq" data-act="step" data-h="${h.id}" data-by="0.5" ${val==null?"disabled":""}>+</button>
+        <span class="hint">${h.tracker.unit}</span></div>` : ""}
+    </div>`; }).join("")}
+  </div>`).join("")}</div>`;
+  if (it === "inline") return chips + (level ? `<div class="versions">${vs(level).map(v => { const on = chosen === v.id;
+    return `<div class="ver irow ${on?"on":""}" role="button" tabindex="0" ${attrs(v)}>
+      <div class="irow-top"><span class="dot"></span><span class="txt">${v.text}</span>${tag(v)}</div>
+      ${on && v.log && h.tracker ? `<div class="stepper inrow">
+        <button class="sq" data-act="step" data-h="${h.id}" data-by="-0.5" ${val==null?"disabled":""}>−</button>
+        <input id="val-in-${h.id}" inputmode="decimal" placeholder="${h.tracker.name}" value="${val ?? ""}" data-h="${h.id}">
+        <button class="sq" data-act="step" data-h="${h.id}" data-by="0.5" ${val==null?"disabled":""}>+</button>
+        <span class="hint">${h.tracker.unit}</span></div>` : ""}
+    </div>`; }).join("")}</div>` : "");
+  // "all": no level chips; every item, grouped under its level.
+  return `<div class="groups">${LEVELS.filter(l => vs(l).length).map(l => `<div class="grp">
+    <div class="grp-h">${marker(l)} ${LABEL[l]}</div>
+    ${vs(l).map(v => `<button class="ver ${chosen===v.id?"on":""}" ${attrs(v)}><span class="dot"></span><span class="txt">${v.text}</span>${tag(v)}</button>`).join("")}
+  </div>`).join("")}</div>`;
+}
+
+document.addEventListener("click", e => {
+  if (e.target.closest("input")) return;
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const h = habits.find(x => x.id === b.dataset.h), id = b.dataset.h, d = ui.open[id];
+  switch (b.dataset.act) {
+    case "cell": { ui.dirty[id] = false; const n = +b.dataset.d; ui.open[id] = ui.open[id] === n ? null : n; ui.shown[id] = null; ui.chosen[id] = null;
+      // An open panel freezes the card's tint and badge until Done.
+      if (ui.open[id]) markDirty(h); break; }
+    case "lvl": { const l = b.dataset.l;
+      // Toggle: tapping the saved level again clears the check-in; tapping a
+      // level that is only open (waiting for a value) closes it.
+      if (cellState(h, d) === l) { h.cells[d] = d === TODAY ? "pending" : "missed"; ui.shown[id] = null; ui.chosen[id] = null; ui.value[id] = null; break; }
+      if (ui.shown[id] === l) { ui.shown[id] = null; ui.chosen[id] = null; break; }
+      ui.shown[id] = l;
+      const first = h.versions.find(v => v.level === l && (!v.log || ui.value[id] != null)) || h.versions.find(v => v.level === l);
+      if (first) { ui.chosen[id] = first.id; if (!first.log || ui.value[id] != null) h.cells[d] = { level:l, version:first.id }; }
+      break; }
+    case "ver": { const v = h.versions.find(x => x.id === b.dataset.v); ui.chosen[id] = v.id; ui.shown[id] = v.level;
+      if (!v.log || ui.value[id] != null) h.cells[d] = { level:v.level, version:v.id }; break; }
+    case "step": markDirty(h); ui.value[id] = (ui.value[id] ?? 0) + +b.dataset.by; saveVal(h, d); break;
+    case "clear": h.cells[d] = d === TODAY ? "pending" : "missed"; ui.shown[id] = null; ui.chosen[id] = null; ui.value[id] = null;
+      // Clear applies at once: strip, badge and tint go back to the unchecked state.
+      ui.dirty[id] = false; markDirty(h); break;
+    case "close": ui.open[id] = null; ui.dirty[id] = false; break;
+    case "ask": ui.confirm[id] = b.dataset.s; break;
+    case "cancel": ui.confirm[id] = null; break;
+    case "end": h.status = ui.confirm[id]; ui.confirm[id] = null; break;
+    case "react": h.status = "active"; break;
+    case "end-now": endNow(id, b.dataset.s); return;
+    case "undo": h.status = "active"; document.getElementById("toast").hidden = true; break;
+  }
+  render();
+});
+
+// Hold variant: press and hold 900 ms; a short tap only shows a hint.
+let holdTimer, holdBtn;
+document.addEventListener("pointerdown", e => {
+  const b = e.target.closest(".icon.hold"); if (!b) return;
+  holdBtn = b; b.classList.add("holding");
+  holdTimer = setTimeout(() => { holdBtn = null; endNow(b.dataset.h, b.dataset.s); }, 900);
+});
+const holdCancel = () => {
+  if (!holdBtn) return; clearTimeout(holdTimer);
+  holdBtn.classList.remove("holding"); ui.hint[holdBtn.dataset.h] = holdBtn.dataset.s; holdBtn = null; render();
+  setTimeout(() => { ui.hint = {}; render(); }, 2000);
+};
+document.addEventListener("pointerup", holdCancel);
+document.addEventListener("pointercancel", holdCancel);
+
+// Swipe variant: drag the title row left to reveal the tray.
+let drag;
+document.addEventListener("pointerdown", e => {
+  const hd = e.target.closest(".swipe-handle"); if (!hd || e.target.closest("button")) return;
+  drag = { id: hd.dataset.h, x: e.clientX, card: hd.closest(".card"), open: !!ui.tray[hd.dataset.h] };
+  drag.card.style.transition = "none";
+});
+document.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const dx = Math.max(-140, Math.min(0, e.clientX - drag.x + (drag.open ? -132 : 0)));
+  drag.card.style.transform = `translateX(${dx}px)`; drag.dx = dx;
+});
+document.addEventListener("pointerup", () => {
+  if (!drag) return;
+  drag.card.style.transition = ""; drag.card.style.transform = "";
+  if (drag.dx !== undefined) ui.tray[drag.id] = drag.dx < -60;
+  else ui.tray[drag.id] = !ui.tray[drag.id];  // a tap on the row toggles too
+  drag = null; render();
+});
+document.addEventListener("change", e => {
+  if (!e.target.matches(".stepper input")) return;
+  const id = e.target.dataset.h, h = habits.find(x => x.id === id), n = parseFloat(e.target.value.replace(",", "."));
+  markDirty(h); ui.value[id] = Number.isFinite(n) ? n : null; saveVal(h, ui.open[id]); render();
+});
+function loggedState(h, d) {
+  if (!ui.dirty[h.id]) return cellState(h, d);
+  const c = h.snap[d]; return typeof c === "string" ? c : (c ? c.level : "future");
+}
+function markDirty(h) { if (!ui.dirty[h.id]) { h.snap = JSON.parse(JSON.stringify(h.cells)); ui.dirty[h.id] = true; } }
+function saveVal(h, d) { const v = h.versions.find(x => x.id === ui.chosen[h.id]); if (v && ui.value[h.id] != null) h.cells[d] = { level:v.level, version:v.id }; }
+
+// ---------- Overview (chart colour question) ----------
+document.documentElement.dataset.pal = "cerulean";
+const STYLES = [
+  ["levels", "Cerulean by level"],
+  ["distinct", "Distinct colour per habit"],
+  ["shades", "Cerulean shade per habit"],
+];
+const OKABE = ["#0072B2", "#D55E00", "#009E73", "#CC79A7"];
+const SHADES = ["var(--h900)", "var(--h600)", "var(--h400)", "var(--h700)"];
+const LEVEL_COL = { mini: "var(--h400)", plus: "var(--h600)", elite: "var(--h900)", missed: "var(--miss)" };
+const N = 30, PX = 13, AXIS = 40, END = new Date(2026, 11, 6);
+const LANES = { elite: 18, plus: 42, mini: 66, missed: 90 }, LANE_H = 104;
+
+function rng(seed) { return () => (seed = (seed * 16807) % 2147483647) / 2147483647; }
+function series(seed, miss, w, startDay = 0) {
+  const r = rng(seed);
+  return Array.from({ length: N }, (_, d) => {
+    if (d < startDay) return null;
+    const x = r(); if (x < miss) return "missed";
+    const y = r(); return y < w[0] ? "mini" : y < w[0] + w[1] ? "plus" : "elite";
+  });
+}
+const ovHabits = [
+  { title: "Read", streak: 3, days: series(11, .12, [.3, .5]) },
+  { title: "Weigh in", streak: 17, days: series(29, .15, [.3, .35]), weight: true },
+  { title: "Stretch", streak: 6, days: series(47, .22, [.6, .3]) },
+  { title: "Journal", streak: 2, days: series(83, .18, [.5, .4], 9) },
+];
+const wr = rng(5);
+const weights = ovHabits[1].days.map((s, d) => s && s !== "missed" ? Math.round((90 - d * .17 + (wr() - .5) * 1.6) * 10) / 10 : null);
+
+function mk(kind, x, y, col, size = 12) {
+  const s = size / 10;
+  return `<g transform="translate(${x - size / 2},${y - size / 2}) scale(${s})"><path d="${PATH[kind]}" fill="${FILLED[kind] ? col : "none"}" stroke="${col}" stroke-width="${kind === "missed" ? 1.7 : 1.3}" stroke-linejoin="round" stroke-linecap="round" vector-effect="none"/></g>`;
+}
+const xOf = d => d * PX + PX / 2;
+const dateOf = d => { const t = new Date(END); t.setDate(t.getDate() - (N - 1 - d)); return t; };
+const TICKS = Array.from({ length: N }, (_, d) => d).filter(d => (N - 1 - d) % 7 === 0);
+const gridLines = h => TICKS.map(d => `<line x1="${xOf(d)}" x2="${xOf(d)}" y1="0" y2="${h}" stroke="var(--line)"/>`).join("");
+
+function colours(style, i) {
+  const habit = style === "distinct" ? OKABE[i] : style === "shades" ? SHADES[i] : null;
+  return {
+    title: habit || "var(--ink)",
+    dot: lane => lane === "missed" ? "var(--miss)" : (habit || LEVEL_COL[lane]),
+    axis: lane => lane === "missed" ? "var(--miss)" : (style === "levels" ? LEVEL_COL[lane] : "var(--ink)"),
+    line: habit || "var(--h600)",
+    target: style === "distinct" ? "#1a7f4b" : "var(--h900)",
+  };
+}
+
+function progressCard(h, i, style) {
+  const c = colours(style, i), W = N * PX;
+  const missed = h.days.filter(s => s === "missed").length;
+  const axis = Object.entries(LANES).map(([l, y]) => mk(l, 26, y, c.axis(l))).join("");
+  const lanes = Object.values(LANES).map(y => `<line x1="0" x2="${W}" y1="${y}" y2="${y}" stroke="var(--line)" opacity=".7"/>`).join("");
+  const dots = h.days.map((s, d) => s ? mk(s, xOf(d), LANES[s], c.dot(s)) : "").join("");
+  return `<div class="ov-card">
+    <div class="ov-title"><b style="color:${c.title}">${h.title}</b>
+      <span>${missed ? `<small style="color:var(--miss)">${missed} missed</small> ` : ""}<span class="streak">🔥 ${h.streak}</span></span></div>
+    <div class="ov-row"><svg class="ov-axis" width="${AXIS}" height="${LANE_H}">${axis}</svg>
+      <svg width="${W + 24}" height="${LANE_H}">${gridLines(LANE_H)}${lanes}${dots}</svg></div>
+  </div>`;
+}
+
+function valueCard(h, i, style) {
+  const c = colours(style, i), W = N * PX, H = 150, TOP = 14, BOT = 126, BASE = 141, TARGET = 85;
+  const vals = weights.filter(v => v != null), lo = Math.floor(Math.min(...vals, TARGET) / 2) * 2, hi = Math.ceil(Math.max(...vals) / 2) * 2;
+  const y = v => BOT - (v - lo) / (hi - lo) * (BOT - TOP);
+  const ticks = []; for (let v = lo; v <= hi; v += 2) ticks.push(v);
+  const axis = ticks.map(v => `<text x="32" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v}</text>`).join("");
+  const grid = ticks.map(v => `<line x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/>`).join("");
+  let runs = [], cur = [];
+  weights.forEach((v, d) => { if (v == null) { if (cur.length) runs.push(cur); cur = []; } else cur.push(`${xOf(d)},${y(v)}`); });
+  if (cur.length) runs.push(cur);
+  const lines = runs.map(r => `<polyline points="${r.join(" ")}" fill="none" stroke="${c.line}" stroke-width="1.6" stroke-linejoin="round"/>`).join("");
+  const dots = h.days.map((s, d) => s === "missed" ? mk("missed", xOf(d), BASE, "var(--miss)") : s ? mk(s, xOf(d), y(weights[d]), c.dot(s), 13) : "").join("");
+  const target = `<line x1="${xOf(0)}" x2="${xOf(N - 1)}" y1="${y(TARGET)}" y2="${y(TARGET)}" stroke="${c.target}" stroke-width="1.6" stroke-dasharray="5 4"/>
+    <text x="${xOf(0) + 4}" y="${y(TARGET) - 5}" font-size="11" fill="${c.target}">≤ 85 kg</text>`;
+  return `<div class="ov-card">
+    <div class="ov-title"><b style="color:${c.title}">Weight (kg) <span style="font-weight:400;opacity:.75">${h.title}</span></b>
+      <small style="color:${c.target}">target ≤ 85 kg</small></div>
+    <div class="ov-row"><svg class="ov-axis" width="${AXIS}" height="${H}">${axis}</svg>
+      <svg width="${W + 24}" height="${H}">${gridLines(H)}${grid}${target}${lines}${dots}</svg></div>
+  </div>`;
+}
+
+function renderOverview(style) {
+  const W = N * PX, fmt = d => dateOf(d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  const axis = TICKS.map(d => `<text x="${xOf(d)}" y="13" text-anchor="middle" font-size="10" fill="var(--muted)">${fmt(d)}</text>`).join("");
+  const wi = ovHabits.findIndex(h => h.weight);
+  document.getElementById("overview").innerHTML = `
+    <div class="ov-scroll" id="ov-scroll"><div class="ov-inner" style="width:${AXIS + W + 24}px">
+      <div><div class="ov-head"><button class="chip on">30 days</button><button class="chip">90 days</button><button class="chip">All</button></div>
+        <div class="ov-row"><div class="ov-axis ground"></div><svg width="${W + 24}" height="18">${axis}</svg></div></div>
+      ${ovHabits.map((h, i) => progressCard(h, i, style)).join("")}
+      ${valueCard(ovHabits[wi], wi, style)}
+    </div></div>
+    <button class="btn primary export">Export JSON</button>`;
+  const sc = document.getElementById("ov-scroll"); sc.scrollLeft = sc.scrollWidth;
+}
+
+// ---------- screens + switcher (now: how to end a habit) ----------
+// Round 3 decided: footer row + confirm (ui.variant). Round 4: item layouts.
+// Round 4 decided: #list-in. Round 5: card background by streak health.
+const VARIANTS = [
+  ["strong", "Strong tint"],
+  ["soft", "Soft tint"],
+  ["line", "Soft tint + reason line"],
+];
+let screen = "habits";
+let si = Math.max(0, VARIANTS.findIndex(s => "#" + s[0] === location.hash));
+function show(name) {
+  screen = name;
+  document.getElementById("habits").hidden = name !== "habits";
+  document.getElementById("overview").hidden = name !== "overview";
+  document.getElementById("fab").hidden = name !== "habits";
+  document.getElementById("nav-habits").classList.toggle("on", name === "habits");
+  document.getElementById("nav-overview").classList.toggle("on", name === "overview");
+}
+function setStyle(i) {
+  si = (i + VARIANTS.length) % VARIANTS.length; const [key, name] = VARIANTS[si];
+  document.getElementById("plabel").textContent = `${si + 1}/${VARIANTS.length} ${name}`;
+  ui.cs = key; document.documentElement.dataset.cs = key; ui.confirm = {};
+  render();
+  if (location.hash !== "#" + key) history.replaceState(null, "", "#" + key);
+}
+document.getElementById("nav-habits").onclick = () => show("habits");
+document.getElementById("nav-overview").onclick = () => show("overview");
+document.getElementById("prev").onclick = () => setStyle(si - 1);
+document.getElementById("next").onclick = () => setStyle(si + 1);
+addEventListener("keydown", e => { if (e.key === "Escape" && Object.values(ui.confirm).some(Boolean)) { ui.confirm = {}; render(); return; }
+  if (!document.getElementById("modal").hidden) return;
+  if (e.target.matches("input,textarea,[contenteditable]")) return;
+  if (e.key === "ArrowLeft") setStyle(si - 1); if (e.key === "ArrowRight") setStyle(si + 1); });
+addEventListener("hashchange", () => { const i = VARIANTS.findIndex(s => "#" + s[0] === location.hash); if (i >= 0 && i !== si) setStyle(i); });
+habits.forEach(h => { if (ui.open[h.id]) markDirty(h); });
+renderOverview("levels"); show("habits"); setStyle(si);
+</script>
