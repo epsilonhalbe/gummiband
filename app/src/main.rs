@@ -6,6 +6,8 @@ use gummiband_core::{
     Cadence, Cell, Habit, HabitWindow, Habits, Level, Period, PeriodState, Status, WINDOW_PAST,
 };
 
+#[cfg(target_os = "android")]
+mod back;
 mod check_in;
 mod db;
 mod labels;
@@ -59,6 +61,8 @@ fn today() -> NaiveDate {
 fn App() -> Element {
     // Dioxus runs `use_resource` inside the tokio runtime sqlx needs.
     let store = use_resource(open_store);
+    #[cfg(target_os = "android")]
+    back::use_back_to_background();
     let mut screen = use_signal(|| Screen::Habits);
     rsx! {
         document::Stylesheet { href: APP_CSS }
