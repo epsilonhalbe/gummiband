@@ -23,6 +23,9 @@ jni = "0.21"
 # the platform feature (`android`) for `dx serve --android`.
 default = []
 android = ["dioxus/mobile"]
+# Debug-only QA tools: a clock offset and seed data (issue #52). Never in a
+# release build: main.rs refuses to compile it without debug assertions.
+qa = []
 
 [dev-dependencies]
 gummiband-core = { path = "../core", features = ["test-support"] }

@@ -21,7 +21,13 @@ mod wizard;
 mod export;
 mod overview;
 mod progress;
+#[cfg(any(test, feature = "qa"))]
+mod qa;
 mod readout;
+
+// The QA tools are for debug builds only; a release build with them fails here.
+#[cfg(all(feature = "qa", not(debug_assertions)))]
+compile_error!("the `qa` feature is debug-only and must not be enabled in a release build");
 
 use confirm::{ConfirmEnd, End};
 use db::SqlitePersistence;
@@ -58,8 +64,16 @@ async fn open_store() -> Result<Store, String> {
 }
 
 /// The device's local calendar date. The only place the clock is read.
+#[cfg(not(feature = "qa"))]
 fn today() -> NaiveDate {
     chrono::Local::now().date_naive()
+}
+
+/// The device's local calendar date, moved by the QA clock offset. The only
+/// place the clock is read, so every screen moves together.
+#[cfg(feature = "qa")]
+fn today() -> NaiveDate {
+    qa::clock::shifted(chrono::Local::now().date_naive(), qa::clock::offset())
 }
 
 #[component]
