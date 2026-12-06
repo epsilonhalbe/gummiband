@@ -127,7 +127,7 @@ The app has two screens behind a bottom navigation: **Habits** and **Overview**.
 **Check-in (tap a cell).** The check-in expands inline under the card and **saves on every tap**:
 1. Level chips: mini, plus, elite.
 2. Version chips for that level (active versions; an archived version stays visible only if it is already selected). For a tracked habit the mini chips start with "Log <tracker name>". Picking it without a value saves nothing yet: it is selected, the value stepper shows with "Enter your <tracker name> to check in.", and the first value saves the check-in. Tapping the Mini level chip picks it when a value is already entered, otherwise the user's own first mini (or waits for the value when it is the only mini).
-3. If the habit has a tracker: a value stepper (− and + in steps of 0.5, plus a number input) showing the **target in effect for the period being edited** and a "target hit" marker. Backfilling an old week shows the old target.
+3. If the habit has a tracker: a value stepper (− and + in steps of 0.5, plus a number input; − and + are disabled while the field is empty, so a tap never records a made-up value) showing the **target in effect for the period being edited** and a "target hit" marker. Backfilling an old week shows the old target.
 4. Clear and Done.
 
 Tapping a future period or a gap rejects with a short message. Backfill is the same flow on any past period in the window.

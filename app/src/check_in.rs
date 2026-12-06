@@ -33,6 +33,13 @@ fn parse_value(raw: &str) -> ValueInput {
     }
 }
 
+/// The value after a tap on - or +. An empty field has nothing to step from:
+/// stepping from zero would record a made-up measurement (0.5 kg), so the
+/// stepper does nothing until a value is typed.
+fn step(value: Option<f64>, by: f64) -> Option<f64> {
+    value.map(|v| v + by)
+}
+
 /// What tapping a level chip does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pick {
@@ -256,9 +263,14 @@ pub fn CheckInPanel(
                     button {
                         class: "btn btn-sm btn-square",
                         id: "value-dec",
+                        disabled: value.is_none(),
                         onclick: {
                             let save = save.clone();
-                            move |_| save(level, version, Some(value.unwrap_or(0.0) - STEP))
+                            move |_| {
+                                if let Some(v) = step(value, -STEP) {
+                                    save(level, version, Some(v))
+                                }
+                            }
                         },
                         "-"
                     }
@@ -288,9 +300,14 @@ pub fn CheckInPanel(
                     button {
                         class: "btn btn-sm btn-square",
                         id: "value-inc",
+                        disabled: value.is_none(),
                         onclick: {
                             let save = save.clone();
-                            move |_| save(level, version, Some(value.unwrap_or(0.0) + STEP))
+                            move |_| {
+                                if let Some(v) = step(value, STEP) {
+                                    save(level, version, Some(v))
+                                }
+                            }
                         },
                         "+"
                     }
@@ -403,6 +420,18 @@ mod tests {
         assert_eq!(pick(&h, Level::Mini, None), Pick::AwaitValue(id(1)));
         assert_eq!(pick(&h, Level::Plus, None), Pick::Save(id(2)));
         assert_eq!(pick(&h, Level::Elite, None), Pick::Nothing);
+    }
+
+    #[test]
+    fn the_stepper_never_makes_up_a_value() {
+        assert_eq!(step(None, STEP), None);
+        assert_eq!(step(None, -STEP), None);
+    }
+
+    #[test]
+    fn the_stepper_moves_a_typed_value() {
+        assert_eq!(step(Some(82.0), STEP), Some(82.5));
+        assert_eq!(step(Some(82.0), -STEP), Some(81.5));
     }
 
     #[test]
