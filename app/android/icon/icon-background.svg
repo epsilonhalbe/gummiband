@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <defs>
+    <!-- Vertical stripes tilted to 70 degrees from the horizontal. -->
+    <pattern id="stripes" width="24" height="24" patternUnits="userSpaceOnUse" patternTransform="rotate(-20)">
+      <rect width="24" height="24" fill="#f8f4ea"/>
+      <rect width="12" height="24" fill="#e3d3b0"/>
+    </pattern>
+  </defs>
+  <rect width="108" height="108" fill="url(#stripes)"/>
+</svg>

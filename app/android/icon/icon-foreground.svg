@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <!--
+    Gummiband infinity sign tied with a reef (square) knot.
+    Band A: bight in the centre-left, its two strands run right and close into the right lobe.
+    Band B: mirror image, bight centre-right, left lobe.
+    Six crossings: bights cross each other at T (top) and Bo (bottom);
+    A's bight crosses B's strands at L1/L2, B's bight crosses A's strands at R1/R2.
+    Reef layering: A is over at L1, L2, R1, R2; B is over at T and Bo
+    (top half = trefoil, bottom half = its mirror image => reef, not granny;
+    each band's two strands leave the knot on the same side).
+    Each band = dark outline + red fill + thin highlight.
+  -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 1. band B, whole (under A at L1, L2, R1, R2) -->
+    <path d="M57.8 43.5 C54.6 43.5 53.4 50 50.2 50 C46.2 50 43 39.5 35 39.5 C26.9 39.5 20.5 45.9 20.5 54 C20.5 62.1 26.9 68.5 35 68.5 C43 68.5 46.2 58 50.2 58 C53.4 58 54.6 64.5 57.8 64.5 C60.8 64.5 62.8 59.8 62.8 54 C62.8 48.2 60.8 43.5 57.8 43.5 Z" stroke="#4a0d12" stroke-width="5"/>
+    <path d="M57.8 43.5 C54.6 43.5 53.4 50 50.2 50 C46.2 50 43 39.5 35 39.5 C26.9 39.5 20.5 45.9 20.5 54 C20.5 62.1 26.9 68.5 35 68.5 C43 68.5 46.2 58 50.2 58 C53.4 58 54.6 64.5 57.8 64.5 C60.8 64.5 62.8 59.8 62.8 54 C62.8 48.2 60.8 43.5 57.8 43.5 Z" stroke="#8b1a22" stroke-width="3.4"/>
+    <path d="M57.8 43.5 C54.6 43.5 53.4 50 50.2 50 C46.2 50 43 39.5 35 39.5 C26.9 39.5 20.5 45.9 20.5 54 C20.5 62.1 26.9 68.5 35 68.5 C43 68.5 46.2 58 50.2 58 C53.4 58 54.6 64.5 57.8 64.5 C60.8 64.5 62.8 59.8 62.8 54 C62.8 48.2 60.8 43.5 57.8 43.5 Z" stroke="#c4474f" stroke-width="0.8"/>
+    <!-- 2. band A, whole -->
+    <path d="M50.2 43.5 C53.4 43.5 54.6 50 57.8 50 C61.8 50 65 39.5 73 39.5 C81.1 39.5 87.5 45.9 87.5 54 C87.5 62.1 81.1 68.5 73 68.5 C65 68.5 61.8 58 57.8 58 C54.6 58 53.4 64.5 50.2 64.5 C47.2 64.5 45.2 59.8 45.2 54 C45.2 48.2 47.2 43.5 50.2 43.5 Z" stroke="#4a0d12" stroke-width="5"/>
+    <path d="M50.2 43.5 C53.4 43.5 54.6 50 57.8 50 C61.8 50 65 39.5 73 39.5 C81.1 39.5 87.5 45.9 87.5 54 C87.5 62.1 81.1 68.5 73 68.5 C65 68.5 61.8 58 57.8 58 C54.6 58 53.4 64.5 50.2 64.5 C47.2 64.5 45.2 59.8 45.2 54 C45.2 48.2 47.2 43.5 50.2 43.5 Z" stroke="#8b1a22" stroke-width="3.4"/>
+    <path d="M50.2 43.5 C53.4 43.5 54.6 50 57.8 50 C61.8 50 65 39.5 73 39.5 C81.1 39.5 87.5 45.9 87.5 54 C87.5 62.1 81.1 68.5 73 68.5 C65 68.5 61.8 58 57.8 58 C54.6 58 53.4 64.5 50.2 64.5 C47.2 64.5 45.2 59.8 45.2 54 C45.2 48.2 47.2 43.5 50.2 43.5 Z" stroke="#c4474f" stroke-width="0.8"/>
+    <!-- 3. B passes over A where the two bights cross (T and Bo) -->
+    <!--    (outline with flat ends; fill and highlight keep round caps to hide the seam) -->
+    <path d="M57.8 43.5 C54.6 43.5 53.4 50 50.2 50 M57.8 64.5 C54.6 64.5 53.4 58 50.2 58" stroke="#4a0d12" stroke-width="5" stroke-linecap="butt"/>
+    <path d="M57.8 43.5 C54.6 43.5 53.4 50 50.2 50 M57.8 64.5 C54.6 64.5 53.4 58 50.2 58" stroke="#8b1a22" stroke-width="3.4"/>
+    <path d="M57.8 43.5 C54.6 43.5 53.4 50 50.2 50 M57.8 64.5 C54.6 64.5 53.4 58 50.2 58" stroke="#c4474f" stroke-width="0.8"/>
+  </g>
+</svg>
