@@ -3,7 +3,7 @@ use std::rc::Rc;
 use chrono::NaiveDate;
 use dioxus::prelude::*;
 use gummiband_core::{
-    Cadence, Cell, Habit, HabitWindow, Habits, Period, PeriodState, Status, WINDOW_PAST,
+    Cadence, Cell, Habit, HabitWindow, Habits, Period, PeriodState, Status, Streak, WINDOW_PAST,
 };
 
 #[cfg(target_os = "android")]
@@ -257,10 +257,48 @@ fn HabitCard(
             habits.streak(habit_id, today()).await.ok()
         }
     }));
-    let streak = streak().flatten();
+    let live = Frozen {
+        cells: window.cells.clone(),
+        streak: streak().flatten(),
+    };
+    // While the check-in panel is open the card keeps what it showed when the
+    // panel opened; see `Frozen`.
+    let mut frozen = use_signal(|| None::<Frozen>);
+    let Frozen { cells, streak } = frozen().unwrap_or_else(|| live.clone());
     let health = streak.map_or(Health::Steady, Health::of);
     let edge = health.edge();
     let habit = window.habit.clone();
+    // Tapping a day opens its check-in, tapping it again closes it.
+    let toggle = use_callback(move |p: Period| {
+        if selected() == Some(p) {
+            selected.set(None);
+            frozen.set(None);
+        } else {
+            selected.set(Some(p));
+            frozen.set(Some(live.clone()));
+        }
+    });
+    // A clear shows at once: freeze again on the state just stored. Read from
+    // the facade rather than the props, which may not have caught up yet.
+    let cadence = window.habit.cadence;
+    let refreeze = {
+        let store = store.clone();
+        move |_| {
+            let habits = store.0.clone();
+            spawn(async move {
+                let streak = habits.streak(habit_id, today()).await.ok();
+                let cells = habits.window(cadence, today()).await.ok().and_then(|all| {
+                    all.into_iter()
+                        .find(|w| w.habit.id == habit_id)
+                        .map(|w| w.cells)
+                });
+                // The panel may have closed meanwhile; then nothing is frozen.
+                if let (Some(cells), true) = (cells, selected.peek().is_some()) {
+                    frozen.set(Some(Frozen { cells, streak }));
+                }
+            });
+        }
+    };
     rsx! {
         div { class: "card border mb-4 {health.card()}",
             div { class: "card-body gap-2.5 p-4",
@@ -282,16 +320,17 @@ fn HabitCard(
                 div {
                     id: "{strip_id}",
                     class: "flex gap-1 overflow-x-auto rounded-xl border bg-base-100 px-1 py-2 {edge}",
-                    for (i , cell) in window.cells.iter().enumerate() {
+                    for (i , cell) in cells.iter().enumerate() {
                         CellView {
                             key: "{cell.period.key()}",
                             cell: cell.clone(),
                             is_today: i as i64 == WINDOW_PAST,
                             open: selected() == Some(cell.period),
-                            on_select: move |p: Period| selected.set(if selected() == Some(p) { None } else { Some(p) }),
+                            on_select: move |p: Period| toggle.call(p),
                         }
                     }
                 }
+                // The panel itself always works on the live cell.
                 if let Some(cell) = selected().and_then(|p| window.cells.iter().find(|c| c.period == p)) {
                     check_in::CheckInPanel {
                         // A fresh panel (and working value) per period.
@@ -300,14 +339,31 @@ fn HabitCard(
                         habit: window.habit.clone(),
                         cell: cell.clone(),
                         edge,
-                        on_clear: move |_| {},
+                        on_clear: refreeze,
                         on_change: move |_| on_change.call(()),
-                        on_close: move |_| selected.set(None),
+                        on_close: move |_| {
+                            selected.set(None);
+                            frozen.set(None);
+                        },
                     }
                 }
             }
         }
     }
+}
+
+/// What a habit card shows while its check-in panel is open: the strip and
+/// the streak as they were when the panel opened. Every tap in the panel
+/// saves at once, so without this the tint, the badge and the day's box would
+/// flicker through each intermediate pick (say amber, then plain, then
+/// amber again while trying levels). They catch up when the panel closes,
+/// with Done or by tapping the day again. A clear is the exception and
+/// shows at once (`refreeze`): it is a deliberate undo, not a pick on the
+/// way to one.
+#[derive(Clone, PartialEq)]
+struct Frozen {
+    cells: Vec<Cell>,
+    streak: Option<Streak>,
 }
 
 /// One period of the strip. `open` marks the cell whose check-in is open
@@ -321,7 +377,8 @@ fn CellView(cell: Cell, is_today: bool, open: bool, on_select: EventHandler<Peri
     let halo = if open {
         "box-shadow: 0 0 0 3px var(--color-cerulean-200);"
     } else {
-        ""
+        // Explicit, not empty: an emptied style left the halo on screen.
+        "box-shadow: none;"
     };
     rsx! {
         div {

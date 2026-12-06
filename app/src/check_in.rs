@@ -301,7 +301,7 @@ pub fn CheckInPanel(
                 }
                 button {
                     id: "clear",
-                    class: "btn btn-sm w-full bg-base-100 px-0 disabled:border-base-300 disabled:bg-base-100 disabled:opacity-40",
+                    class: "btn btn-sm w-full bg-base-100 px-0 disabled:border-base-300! disabled:bg-base-100! disabled:opacity-40",
                     aria_label: "Clear check-in",
                     disabled: level.is_none(),
                     onclick: {
