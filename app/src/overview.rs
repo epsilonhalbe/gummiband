@@ -48,6 +48,9 @@ pub fn OverviewScreen(store: Store) -> Element {
                     div { id: "export-result", role: "alert", class: "alert alert-error mt-2", "{e}" }
                 },
             }
+            p { id: "app-version", class: "mt-6 text-center text-xs opacity-50",
+                "gummiband {env!(\"CARGO_PKG_VERSION\")} ({env!(\"GIT_SHA\")})"
+            }
         }
     }
 }
