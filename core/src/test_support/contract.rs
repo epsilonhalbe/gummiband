@@ -126,6 +126,16 @@ where
     direction_is_per_step(Habits::new(fresh().await)).await;
     a_backfilled_week_is_judged_against_its_own_target(Habits::new(fresh().await)).await;
     habits_and_versions_get_distinct_stable_uuids(Habits::new(fresh().await)).await;
+    a_tracked_habit_gets_a_log_value_mini_listed_first(Habits::new(fresh().await)).await;
+    the_log_value_version_alone_meets_the_mini_rule(Habits::new(fresh().await)).await;
+    adding_a_tracker_adds_the_log_value_version_and_removing_archives_it(Habits::new(
+        fresh().await,
+    ))
+    .await;
+    the_log_value_version_follows_the_tracker_name(Habits::new(fresh().await)).await;
+    the_log_value_version_cannot_be_edited_or_archived(Habits::new(fresh().await)).await;
+    removing_the_tracker_needs_another_mini(Habits::new(fresh().await)).await;
+    a_check_in_with_the_log_value_version_needs_a_value(Habits::new(fresh().await)).await;
     crate::test_support::export_contract::run_all(&fresh).await;
 }
 
@@ -829,8 +839,268 @@ fn p(d: u32) -> Period {
     Period::containing(Cadence::Daily, day(d))
 }
 
+/// The first version of `level` the user wrote (not the log-value version).
 fn version(h: &Habit, level: Level) -> crate::VersionId {
-    h.versions.iter().find(|v| v.level == level).unwrap().id
+    h.versions
+        .iter()
+        .find(|v| v.level == level && !v.log_value)
+        .unwrap()
+        .id
+}
+
+/// The log-value version of a tracked habit.
+fn log_version(h: &Habit) -> &crate::Version {
+    h.versions.iter().find(|v| v.log_value).unwrap()
+}
+
+/// The habit as stored, read back through the window.
+async fn stored<P: Persistence>(h: &Habits<P>, id: HabitId) -> Habit {
+    h.window(Cadence::Daily, day(22))
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|w| w.habit.id == id)
+        .unwrap()
+        .habit
+}
+
+fn without_tracker(habit: &Habit) -> HabitEdit {
+    HabitEdit {
+        tracker: None,
+        ..HabitEdit::from_habit(habit)
+    }
+}
+
+fn with_tracker(habit: &Habit, name: &str) -> HabitEdit {
+    HabitEdit {
+        tracker: Some(Tracker {
+            name: name.into(),
+            unit: "pages".into(),
+        }),
+        ..HabitEdit::from_habit(habit)
+    }
+}
+
+async fn a_tracked_habit_gets_a_log_value_mini_listed_first<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
+    let first = &habit.versions[0];
+    assert_eq!(
+        (
+            first.level,
+            first.text.as_str(),
+            first.log_value,
+            first.archived
+        ),
+        (Level::Mini, "Log Weight", true, false)
+    );
+    assert_eq!(habit.versions.iter().filter(|v| v.log_value).count(), 1);
+    // The user's own versions follow, unmarked.
+    let texts: Vec<&str> = habit.versions[1..]
+        .iter()
+        .map(|v| v.text.as_str())
+        .collect();
+    assert_eq!(texts, ["1 page", "10 pages", "a chapter"]);
+    assert!(habit.versions[1..].iter().all(|v| !v.log_value));
+    assert_eq!(stored(&h, habit.id).await, habit);
+    // A habit without a tracker has none.
+    let plain = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    assert!(plain.versions.iter().all(|v| !v.log_value));
+    // The edit form leaves it out: it is not the user's to edit.
+    let edit = HabitEdit::from_habit(&habit);
+    assert!(edit.versions.iter().all(|v| v.id != Some(first.id)));
+}
+
+async fn the_log_value_version_alone_meets_the_mini_rule<P: Persistence>(h: Habits<P>) {
+    let no_mini = |d: HabitDraft| HabitDraft {
+        versions: d
+            .versions
+            .into_iter()
+            .filter(|(l, _)| *l != Level::Mini)
+            .collect(),
+        ..d
+    };
+    assert_eq!(
+        fields(
+            h.save_habit(no_mini(draft("Read")), day(22))
+                .await
+                .unwrap_err()
+        ),
+        [FormField::Versions(Level::Mini)]
+    );
+    let habit = h
+        .save_habit(no_mini(tracked("Weigh")), day(22))
+        .await
+        .unwrap();
+    let minis: Vec<&str> = habit
+        .versions
+        .iter()
+        .filter(|v| v.level == Level::Mini)
+        .map(|v| v.text.as_str())
+        .collect();
+    assert_eq!(minis, ["Log Weight"]);
+    // Editing such a habit needs no other mini either.
+    let mut edit = HabitEdit::from_habit(&habit);
+    edit.title = "Weigh in".into();
+    assert_eq!(
+        h.update_habit(edit, day(22)).await.unwrap().title,
+        "Weigh in"
+    );
+}
+
+async fn adding_a_tracker_adds_the_log_value_version_and_removing_archives_it<P: Persistence>(
+    h: Habits<P>,
+) {
+    let habit = h.save_habit(draft("Read"), day(22)).await.unwrap();
+    let habit = h
+        .update_habit(with_tracker(&habit, "Pages"), day(22))
+        .await
+        .unwrap();
+    let log = log_version(&habit).clone();
+    assert_eq!(
+        habit.versions[0], log,
+        "listed first, before older versions"
+    );
+    assert_eq!(
+        (log.level, log.text.as_str(), log.archived),
+        (Level::Mini, "Log Pages", false)
+    );
+    assert_eq!(habit.versions.len(), 4);
+    assert_eq!(stored(&h, habit.id).await, habit);
+    // Saving again with the tracker adds nothing.
+    let again = h
+        .update_habit(HabitEdit::from_habit(&habit), day(22))
+        .await
+        .unwrap();
+    assert_eq!(again, habit);
+    // Removing the tracker archives it; it stays in history.
+    let removed = h
+        .update_habit(without_tracker(&habit), day(22))
+        .await
+        .unwrap();
+    assert!(log_version(&removed).archived);
+    assert_eq!(log_version(&removed).id, log.id);
+    assert_eq!(stored(&h, habit.id).await, removed);
+    // Adding a tracker again brings the same version back, renamed.
+    let back = h
+        .update_habit(with_tracker(&removed, "Chapters"), day(22))
+        .await
+        .unwrap();
+    let again = log_version(&back);
+    assert_eq!(
+        (again.id, again.text.as_str(), again.archived),
+        (log.id, "Log Chapters", false)
+    );
+    assert_eq!(back.versions[0].id, log.id);
+    assert_eq!(back.versions.iter().filter(|v| v.log_value).count(), 1);
+    assert_eq!(stored(&h, habit.id).await, back);
+}
+
+async fn the_log_value_version_follows_the_tracker_name<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
+    let id = log_version(&habit).id;
+    let mut edit = HabitEdit::from_habit(&habit);
+    edit.tracker.as_mut().unwrap().name = " Body weight ".into();
+    let renamed = h.update_habit(edit, day(22)).await.unwrap();
+    assert_eq!(log_version(&renamed).id, id);
+    assert_eq!(log_version(&renamed).text, "Log Body weight");
+    assert_eq!(stored(&h, habit.id).await, renamed);
+}
+
+async fn the_log_value_version_cannot_be_edited_or_archived<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
+    let log = log_version(&habit).clone();
+    assert_eq!(
+        h.archive_version(habit.id, log.id).await.unwrap_err(),
+        Error::Archive(ArchiveError::LogValue)
+    );
+    let mut edit = HabitEdit::from_habit(&habit);
+    edit.versions.push(VersionEdit {
+        id: Some(log.id),
+        level: Level::Mini,
+        text: "Weigh yourself".into(),
+    });
+    assert!(matches!(
+        h.update_habit(edit, day(22)).await.unwrap_err(),
+        Error::Invalid(_)
+    ));
+    // Sending it unchanged is harmless.
+    let mut edit = HabitEdit::from_habit(&habit);
+    edit.versions.push(VersionEdit {
+        id: Some(log.id),
+        level: Level::Mini,
+        text: log.text.clone(),
+    });
+    h.update_habit(edit, day(22)).await.unwrap();
+    assert_eq!(stored(&h, habit.id).await, habit);
+    // The user's other minis stay free: the last one may go, as the log-value
+    // version keeps the level filled.
+    let mini = version(&habit, Level::Mini);
+    let archived = h.archive_version(habit.id, mini).await.unwrap();
+    assert!(!log_version(&archived).archived);
+    // The log-value version stays even when other minis remain.
+    let mut edit = HabitEdit::from_habit(&archived);
+    edit.versions.push(VersionEdit {
+        id: None,
+        level: Level::Mini,
+        text: "one step".into(),
+    });
+    let two = h.update_habit(edit, day(22)).await.unwrap();
+    assert_eq!(
+        h.archive_version(two.id, log.id).await.unwrap_err(),
+        Error::Archive(ArchiveError::LogValue)
+    );
+}
+
+async fn removing_the_tracker_needs_another_mini<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
+    let mini = version(&habit, Level::Mini);
+    let habit = h.archive_version(habit.id, mini).await.unwrap();
+    assert_eq!(
+        fields(
+            h.update_habit(without_tracker(&habit), day(22))
+                .await
+                .unwrap_err()
+        ),
+        [FormField::Versions(Level::Mini)]
+    );
+    assert_eq!(stored(&h, habit.id).await, habit);
+    // With a new mini in the same edit it works.
+    let mut edit = without_tracker(&habit);
+    edit.versions.push(VersionEdit {
+        id: None,
+        level: Level::Mini,
+        text: "Step on the scale".into(),
+    });
+    let done = h.update_habit(edit, day(22)).await.unwrap();
+    assert!(done.tracker.is_none());
+    assert!(log_version(&done).archived);
+}
+
+async fn a_check_in_with_the_log_value_version_needs_a_value<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(tracked("Weigh"), day(20)).await.unwrap();
+    let log = log_version(&habit).id;
+    refused(
+        h.check_in(habit.id, p(22), Level::Mini, log, day(22)).await,
+        CheckInError::ValueRequired,
+    );
+    assert_eq!(state_of(&h, 22, 7).await, PeriodState::Pending);
+    h.check_in_valued(habit.id, p(22), Level::Mini, log, Some(82.5), day(22))
+        .await
+        .unwrap();
+    assert_eq!(value_at(&h, 22).await, Some(82.5));
+    // Dropping the value from it is refused too, and keeps the stored one.
+    refused(
+        h.check_in_valued(habit.id, p(22), Level::Mini, log, None, day(22))
+            .await,
+        CheckInError::ValueRequired,
+    );
+    assert_eq!(value_at(&h, 22).await, Some(82.5));
+    // The user's own minis keep the value optional.
+    let mini = version(&habit, Level::Mini);
+    h.check_in(habit.id, p(21), Level::Mini, mini, day(22))
+        .await
+        .unwrap();
+    assert_eq!(value_at(&h, 21).await, None);
 }
 
 async fn state_of<P: Persistence>(h: &Habits<P>, today: u32, cell: usize) -> PeriodState {

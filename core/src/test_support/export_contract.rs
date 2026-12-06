@@ -77,13 +77,22 @@ fn wk(m: u32, day: u32) -> Period {
     Period::containing(Cadence::Weekly, d(m, day))
 }
 
+/// The first version of `level` the user wrote (not the log-value version).
 fn version(h: &Habit, level: Level) -> VersionId {
-    h.versions.iter().find(|v| v.level == level).unwrap().id
+    h.versions
+        .iter()
+        .find(|v| v.level == level && !v.log_value)
+        .unwrap()
+        .id
+}
+
+fn log_version(h: &Habit) -> VersionId {
+    h.versions.iter().find(|v| v.log_value).unwrap().id
 }
 
 /// The PRD example's habit, with dates moved closer together: a weekly
-/// weigh-in with a three-step target ladder, one archived version, a
-/// missed week and a current week that is done.
+/// weigh-in with a three-step target ladder, its log-value version, one
+/// archived version, a missed week and a current week that is done.
 async fn weigh_in_story<P: Persistence>(h: Habits<P>) -> Habits<P> {
     let habit = h
         .save_habit(
@@ -111,7 +120,8 @@ async fn weigh_in_story<P: Persistence>(h: Habits<P>) -> Habits<P> {
         )
         .await
         .unwrap();
-    let (mini, plus, elite) = (
+    let (log_weight, mini, plus, elite) = (
+        log_version(&habit),
         version(&habit, Level::Mini),
         version(&habit, Level::Plus),
         version(&habit, Level::Elite),
@@ -119,7 +129,7 @@ async fn weigh_in_story<P: Persistence>(h: Habits<P>) -> Habits<P> {
     let log = |p: Period, l: Level, v: VersionId, x: Option<f64>, today: NaiveDate| {
         h.check_in_valued(habit.id, p, l, v, x, today)
     };
-    log(wk(10, 5), Level::Mini, mini, Some(99.5), d(10, 8))
+    log(wk(10, 5), Level::Mini, log_weight, Some(99.5), d(10, 8))
         .await
         .unwrap();
     // W41 is missed.
@@ -157,7 +167,7 @@ async fn weigh_in_story<P: Persistence>(h: Habits<P>) -> Habits<P> {
     log(wk(11, 9), Level::Plus, plus, Some(83.2), d(11, 10))
         .await
         .unwrap();
-    log(wk(11, 16), Level::Mini, mini, Some(82.6), d(11, 21))
+    log(wk(11, 16), Level::Mini, log_weight, Some(82.6), d(11, 21))
         .await
         .unwrap();
     h
