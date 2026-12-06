@@ -294,33 +294,60 @@ fn HabitCard(
 fn CellView(cell: Cell, is_today: bool, on_select: EventHandler<Period>) -> Element {
     let (top, bottom) = labels::cell_labels(cell.period);
     let kind = marker::MarkerKind::of_state(cell.state);
-    let tone = tone(cell.state);
-    let ring = if is_today {
-        "border-primary border-2"
-    } else {
-        "border-base-300"
-    };
+    let tone = kind.tone();
+    let frame = cell_frame(cell.state, is_today);
     rsx! {
         div {
             class: "flex w-14 shrink-0 cursor-pointer flex-col items-center",
             id: "cell-{cell.period.key()}",
             onclick: move |_| on_select.call(cell.period),
             "data-today": is_today.then_some("true"),
-            span { class: "text-xs opacity-60", "{top}" }
+            span { class: "text-xs text-muted", "{top}" }
             span { class: "whitespace-nowrap text-xs", "{bottom}" }
-            div { class: "mt-1 flex h-9 w-9 items-center justify-center rounded border text-lg {ring} {tone}",
+            div { class: "mt-1 flex h-9 w-9 items-center justify-center rounded-lg border text-lg {frame} {tone}",
                 marker::Marker { kind, label: kind.name() }
             }
         }
     }
 }
 
-/// Text tone of a cell's marker.
-fn tone(state: PeriodState) -> &'static str {
-    match state {
-        PeriodState::Done(_) => "text-success",
-        PeriodState::Missed => "text-error",
-        PeriodState::Pending => "",
-        PeriodState::Future | PeriodState::Gap => "opacity-40",
+/// Background and border of a strip cell's box. A done period sits on the
+/// palest cerulean and a missed one on a tint of the missed red-orange, so the
+/// two read at a glance even before the symbol; the rest stay white. Today's
+/// thick primary border wins over the state's border colour.
+fn cell_frame(state: PeriodState, is_today: bool) -> &'static str {
+    match (state, is_today) {
+        (PeriodState::Done(_), false) => "bg-cerulean-50 border-cerulean-200",
+        (PeriodState::Done(_), true) => "bg-cerulean-50 border-2 border-primary",
+        (PeriodState::Missed, false) => "bg-missed-tint border-missed-edge",
+        (PeriodState::Missed, true) => "bg-missed-tint border-2 border-primary",
+        (_, false) => "bg-base-100 border-base-300",
+        (_, true) => "bg-base-100 border-2 border-primary",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gummiband_core::Level;
+
+    #[test]
+    fn today_keeps_its_ring_whatever_the_state() {
+        for state in [
+            PeriodState::Done(Level::Plus),
+            PeriodState::Missed,
+            PeriodState::Pending,
+        ] {
+            let frame = cell_frame(state, true);
+            assert!(frame.contains("border-2 border-primary"), "{state:?}");
+            assert!(!cell_frame(state, false).contains("border-primary"));
+        }
+    }
+
+    #[test]
+    fn done_and_missed_cells_are_tinted_apart() {
+        assert!(cell_frame(PeriodState::Done(Level::Mini), false).contains("bg-cerulean-50"));
+        assert!(cell_frame(PeriodState::Missed, false).contains("bg-missed-tint"));
+        assert!(cell_frame(PeriodState::Future, false).contains("bg-base-100"));
     }
 }

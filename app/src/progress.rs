@@ -20,11 +20,10 @@ use crate::{Store, today};
 
 /// Pinned y-axis width in px.
 const AXIS_W: i64 = 40;
-/// Okabe-Ito, colour-blind safe; one colour per habit by position.
-const COLORS: [&str; 7] = [
-    "#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#6a3d9a",
-];
-const MISSED_COLOR: &str = "#d33";
+/// The tap ring's colour. Points are coloured by level, not by habit: each
+/// habit has its own card and title, so a per-habit colour added nothing but
+/// a second palette.
+const RING_COLOR: &str = "var(--color-primary)";
 const SCROLL_ID: &str = "progress-scroll";
 
 fn lane_name(lane: Lane) -> &'static str {
@@ -113,22 +112,20 @@ pub fn ProgressChart(store: Store) -> Element {
                             }
                         }
                     }
-                    for (i , h) in all.iter().enumerate() {
+                    for h in all.iter() {
                         HabitCard {
                             key: "{h.habit.id.0}",
                             history: h.clone(),
-                            color: COLORS[i % COLORS.len()],
                             start,
                             days: n,
                             tick_xs: ticks.iter().map(|t| t.x).collect::<Vec<_>>(),
                         }
                     }
                     // The tracked-value charts (#28) share this scroll container.
-                    for (i , h) in all.iter().enumerate().filter(|(_, h)| h.habit.tracker.is_some()) {
+                    for h in all.iter().filter(|h| h.habit.tracker.is_some()) {
                         ValueCard {
                             key: "v{h.habit.id.0}",
                             history: h.clone(),
-                            color: COLORS[i % COLORS.len()],
                             start,
                             today,
                             days: n,
@@ -152,7 +149,6 @@ pub fn ProgressChart(store: Store) -> Element {
 #[component]
 fn HabitCard(
     history: HabitHistory,
-    color: &'static str,
     start: chrono::NaiveDate,
     days: i64,
     tick_xs: Vec<i64>,
@@ -169,12 +165,7 @@ fn HabitCard(
         let history = history.clone();
         let dots = dots.clone();
         move |tap: (i64, i64)| match chart::nearest(&centres, tap, HIT_RADIUS) {
-            Some(i) => select(
-                selection,
-                &history.habit,
-                color,
-                &history.points[dots[i].point],
-            ),
+            Some(i) => select(selection, &history.habit, &history.points[dots[i].point]),
             // Tapping empty plot clears the readout.
             None => selection.set(None),
         }
@@ -184,10 +175,10 @@ fn HabitCard(
             div {
                 class: "sticky left-0 flex items-baseline justify-between gap-2 px-2 py-1",
                 style: "width: 100cqw;",
-                b { class: "truncate text-sm", style: "color: {color};", "{title}" }
+                b { class: "truncate text-sm", "{title}" }
                 span { class: "flex items-center gap-2 whitespace-nowrap",
                     if missed > 0 {
-                        span { class: "text-xs", style: "color: {MISSED_COLOR};", "{missed} missed" }
+                        span { class: "text-xs text-missed", "{missed} missed" }
                     }
                     StreakView { streak: history.streak }
                 }
@@ -205,14 +196,14 @@ fn HabitCard(
                             style: format!(
                                 "right: 6px; top: {}px; color: {}; margin-top: -0.5em;",
                                 lane_y(lane),
-                                if lane == Lane::Missed { MISSED_COLOR } else { "currentColor" },
+                                MarkerKind::of_lane(lane).color(),
                             ),
                         }
                     }
                 }
                 div {
                     class: "relative shrink-0",
-                    style: "width: {days * PX_PER_DAY}px; height: {PLOT_H}px; font-size: 11px; color: {color};",
+                    style: "width: {days * PX_PER_DAY}px; height: {PLOT_H}px; font-size: 11px; color: {RING_COLOR};",
                     for x in tick_xs.iter() {
                         div {
                             key: "{x}",
@@ -245,7 +236,7 @@ fn HabitCard(
                                 "left: {}px; top: {}px; margin: -0.5em 0 0 -0.5em; color: {};",
                                 dot.x * PX_PER_DAY + PX_PER_DAY / 2,
                                 lane_y(dot.lane),
-                                if dot.lane == Lane::Missed { MISSED_COLOR } else { color },
+                                MarkerKind::of_lane(dot.lane).color(),
                             ),
                         }
                     }

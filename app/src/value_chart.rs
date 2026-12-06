@@ -21,8 +21,11 @@ const TOP: i64 = 14;
 /// Centre of the missed-period crosses; values stay clear of them.
 const BASE_Y: i64 = PLOT_H - 9;
 const DATA_BOTTOM: i64 = PLOT_H - 24;
-const MISSED_COLOR: &str = "#d33";
-const TARGET_COLOR: &str = "#1a7f4b";
+/// The value line: the primary shade. Its points are coloured by level.
+const LINE_COLOR: &str = "var(--color-cerulean-600)";
+/// The stepped target, dashed in the darkest shade so it stays apart from
+/// the line without a second hue.
+const TARGET_COLOR: &str = "var(--color-cerulean-900)";
 
 fn y_of(scale: &YScale, v: f64) -> f64 {
     DATA_BOTTOM as f64 - scale.fraction(v) * (DATA_BOTTOM - TOP) as f64
@@ -47,7 +50,6 @@ fn num_text(v: f64) -> String {
 #[component]
 pub fn ValueCard(
     history: HabitHistory,
-    color: &'static str,
     start: NaiveDate,
     today: NaiveDate,
     days: i64,
@@ -77,7 +79,7 @@ pub fn ValueCard(
         div {
             class: "sticky left-0 flex items-baseline justify-between gap-2 px-2 py-1",
             style: "width: 100cqw;",
-            b { class: "truncate text-sm", style: "color: {color};",
+            b { class: "truncate text-sm",
                 "{tracker.name} ({unit}) "
                 span { class: "font-normal opacity-70", "{habit.title}" }
             }
@@ -128,12 +130,7 @@ pub fn ValueCard(
         let dots = dots.clone();
         let centres = centres.clone();
         move |tap: (i64, i64)| match nearest(&centres, tap, HIT_RADIUS) {
-            Some(i) => select(
-                selection,
-                &history.habit,
-                color,
-                &history.points[dots[i].point],
-            ),
+            Some(i) => select(selection, &history.habit, &history.points[dots[i].point]),
             None => selection.set(None),
         }
     };
@@ -157,7 +154,7 @@ pub fn ValueCard(
                 }
                 div {
                     class: "relative shrink-0",
-                    style: "width: {plot_w}px; height: {PLOT_H}px; color: {color};",
+                    style: "width: {plot_w}px; height: {PLOT_H}px; color: {LINE_COLOR};",
                     svg {
                         class: "absolute inset-0",
                         width: "{plot_w}",
@@ -273,7 +270,7 @@ pub fn ValueCard(
                                 "left: {}px; top: {}px; margin: -0.5em 0 0 -0.5em; color: {};",
                                 centres[i].0,
                                 centres[i].1,
-                                if d.value.is_none() { MISSED_COLOR } else { color },
+                                kind_of(history.points[d.point].state).color(),
                             ),
                         }
                     }

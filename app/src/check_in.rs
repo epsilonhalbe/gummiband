@@ -214,7 +214,13 @@ pub fn CheckInPanel(
                                 }
                             }
                         },
-                        crate::marker::Marker { kind: crate::marker::MarkerKind::of_level(l), label: l.as_str(), decorative: true }
+                        // Shaded by level, except on the picked chip: white on primary.
+                        crate::marker::Marker {
+                            kind: crate::marker::MarkerKind::of_level(l),
+                            label: l.as_str(),
+                            decorative: true,
+                            class: if level == Some(l) { "" } else { crate::marker::MarkerKind::of_level(l).tone() },
+                        }
                         "{label(l)}"
                     }
                 }
@@ -227,7 +233,7 @@ pub fn CheckInPanel(
                             key: "{v.id.0}",
                             id: "version-{v.id.0}",
                             disabled: v.archived,
-                            class: if v.archived { "btn btn-sm btn-secondary opacity-50" } else if chosen() == Some(v.id) { "btn btn-sm btn-secondary" } else { "btn btn-sm btn-outline" },
+                            class: if v.archived { "btn btn-sm btn-primary opacity-50" } else if chosen() == Some(v.id) { "btn btn-sm btn-primary" } else { "btn btn-sm" },
                             onclick: {
                                 let save = save.clone();
                                 let id = v.id;
@@ -322,7 +328,7 @@ pub fn CheckInPanel(
                     }
                     match cell.hit {
                         Some(true) => rsx! {
-                            span { class: "badge badge-success", id: "target-hit", "target hit" }
+                            span { class: "badge border-0 bg-cerulean-100 text-cerulean-900", id: "target-hit", "target hit" }
                         },
                         Some(false) => rsx! {
                             span { class: "badge badge-ghost", id: "target-missed", "not hit" }

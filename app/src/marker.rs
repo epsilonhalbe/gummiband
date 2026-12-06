@@ -5,6 +5,11 @@
 //! fallback picks a different glyph). Every shape is drawn in a 10 by 10 box
 //! with `currentColor`, and sized by `1em`, so the surrounding font size and
 //! text colour decide how big and what colour a marker is.
+//!
+//! The colour of each symbol lives here too ([`MarkerKind::color`]): levels
+//! are shades of the one cerulean hue, lighter for less effort (mini 400,
+//! plus 600, elite 900), and a missed period is the off-palette red-orange,
+//! so the strip, the chips and the charts all shade a level the same way.
 
 use dioxus::prelude::*;
 use gummiband_core::chart::Lane;
@@ -90,6 +95,31 @@ impl MarkerKind {
         match self {
             MarkerKind::Missed => "1.7",
             _ => "1.3",
+        }
+    }
+
+    /// The Tailwind text colour of this symbol, for markers drawn in HTML.
+    /// Literal class names, so Tailwind finds them in the source.
+    pub fn tone(self) -> &'static str {
+        match self {
+            MarkerKind::Mini => "text-cerulean-400",
+            MarkerKind::Plus => "text-cerulean-600",
+            MarkerKind::Elite => "text-cerulean-900",
+            MarkerKind::Missed => "text-missed",
+            MarkerKind::Pending => "text-muted",
+            MarkerKind::Future | MarkerKind::Gap => "text-muted opacity-50",
+        }
+    }
+
+    /// The same colour as [`MarkerKind::tone`], as a CSS value for inline
+    /// styles and SVG attributes in the charts.
+    pub fn color(self) -> &'static str {
+        match self {
+            MarkerKind::Mini => "var(--color-cerulean-400)",
+            MarkerKind::Plus => "var(--color-cerulean-600)",
+            MarkerKind::Elite => "var(--color-cerulean-900)",
+            MarkerKind::Missed => "var(--color-missed)",
+            MarkerKind::Pending | MarkerKind::Future | MarkerKind::Gap => "var(--color-muted)",
         }
     }
 
@@ -187,6 +217,34 @@ mod tests {
         for kind in MarkerKind::ALL {
             assert!(!kind.name().is_empty(), "{kind:?}");
             assert!(kind.path().starts_with('M'), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn levels_are_three_shades_and_missed_stands_apart() {
+        let levels = [MarkerKind::Mini, MarkerKind::Plus, MarkerKind::Elite];
+        let colors: HashSet<_> = levels.into_iter().map(MarkerKind::color).collect();
+        assert_eq!(colors.len(), 3, "two levels share a shade");
+        for kind in levels {
+            assert!(kind.color().contains("cerulean"), "{kind:?}");
+        }
+        assert_eq!(MarkerKind::Missed.color(), "var(--color-missed)");
+    }
+
+    /// The class and the CSS value name the same colour token.
+    #[test]
+    fn tone_and_color_agree() {
+        for kind in MarkerKind::ALL {
+            let token = kind
+                .color()
+                .trim_start_matches("var(--color-")
+                .trim_end_matches(')');
+            assert!(
+                kind.tone().starts_with(&format!("text-{token}")),
+                "{kind:?}: {} vs {}",
+                kind.tone(),
+                kind.color()
+            );
         }
     }
 

@@ -14,8 +14,6 @@ use crate::marker::{Marker, MarkerKind};
 pub struct Selection {
     pub habit: HabitId,
     pub title: String,
-    /// The habit's chart colour, for the title.
-    pub color: &'static str,
     pub readout: Readout,
 }
 
@@ -37,12 +35,7 @@ pub fn use_selection() -> SelectionSignal {
 }
 
 /// Tap on `point` of `habit`: select it, or clear when it already is.
-pub fn select(
-    mut selection: SelectionSignal,
-    habit: &Habit,
-    color: &'static str,
-    point: &HistoryPoint,
-) {
+pub fn select(mut selection: SelectionSignal, habit: &Habit, point: &HistoryPoint) {
     if selection
         .peek()
         .as_ref()
@@ -53,7 +46,6 @@ pub fn select(
         selection.set(Some(Selection {
             habit: habit.id,
             title: habit.title.clone(),
-            color,
             readout: readout(habit, point),
         }));
     }
@@ -88,10 +80,10 @@ pub fn ReadoutView() -> Element {
     rsx! {
         div { id: "readout", class: "leading-tight", role: "status",
             div { class: "flex items-center gap-1 flex-wrap",
-                b { style: "color: {s.color};", "{s.title}" }
+                b { "{s.title}" }
                 span { "{date}" }
                 span { class: "flex items-center gap-1 font-semibold",
-                    Marker { kind, label: level.to_string() }
+                    Marker { kind, label: level.to_string(), class: kind.tone() }
                     "{level}"
                 }
             }
