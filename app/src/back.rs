@@ -6,6 +6,10 @@
 //! page keeps one sentinel history entry: Back pops it (a `popstate`), Rust
 //! calls `moveTaskToBack`, and the entry is pushed again. The app has no other
 //! history-based navigation.
+//!
+//! An open modal comes first: Back then clicks the element marked
+//! `data-back="cancel"` (the confirm's Cancel) and the app stays put. Done in
+//! the page script so no Rust state has to track which modal is open.
 
 use dioxus::prelude::*;
 use jni::{JNIEnv, objects::JObject};
@@ -28,7 +32,8 @@ pub fn use_back_to_background() {
             "history.pushState({root: true}, '');\
              window.addEventListener('popstate', () => {\
                  history.pushState({root: true}, '');\
-                 dioxus.send(true);\
+                 const cancel = document.querySelector('[data-back=cancel]');\
+                 if (cancel) cancel.click(); else dioxus.send(true);\
              });",
         );
         while eval.recv::<bool>().await.is_ok() {

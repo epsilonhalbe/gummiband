@@ -4,9 +4,9 @@
 
 use dioxus::prelude::*;
 use gummiband_core::{
-    Cadence, Direction, Error, FormError, Habit, HabitDraft, HabitEdit, HabitId, Level, Period,
-    Status, Step, Target, TargetChange, TargetDraft, Tracker, VersionEdit, earliest_step,
-    latest_removable, log_value_text, target_in_effect,
+    Cadence, Direction, Error, FormError, Habit, HabitDraft, HabitEdit, Level, Period, Step,
+    Target, TargetChange, TargetDraft, Tracker, VersionEdit, earliest_step, latest_removable,
+    log_value_text, target_in_effect,
 };
 
 use crate::labels::{target_since, target_text};
@@ -235,23 +235,6 @@ pub fn HabitWizard(
         });
     };
 
-    let end_store = store.clone();
-    let end = use_callback(move |(id, status): (HabitId, Status)| {
-        if busy() {
-            return;
-        }
-        busy.set(true);
-        let habits = end_store.0.clone();
-        spawn(async move {
-            let result = habits.set_status(id, status, today()).await;
-            busy.set(false);
-            match result {
-                Ok(_) => on_close.call(true),
-                Err(e) => failure.set(Some(e.to_string())),
-            }
-        });
-    });
-
     // Delete archives a saved version at once; an unsaved one is just dropped.
     let archive_store = store.clone();
     let delete = use_callback(move |i: usize| {
@@ -462,29 +445,6 @@ pub fn HabitWizard(
                                             })
                                     },
                                     "Add {level_label(level)} version"
-                                }
-                            }
-                        }
-                        if let Some(id) = editing_id {
-                            div { class: "flex flex-col gap-2 border-t border-base-300 pt-3",
-                                div { class: "flex gap-2",
-                                    button {
-                                        class: "btn btn-sm",
-                                        id: "achieve",
-                                        disabled: busy(),
-                                        onclick: move |_| end.call((id, Status::Achieved)),
-                                        "Mark achieved"
-                                    }
-                                    button {
-                                        class: "btn btn-sm btn-error btn-outline",
-                                        id: "abandon",
-                                        disabled: busy(),
-                                        onclick: move |_| end.call((id, Status::Abandoned)),
-                                        "Abandon"
-                                    }
-                                }
-                                p { class: "text-sm opacity-60",
-                                    "Takes effect immediately: today no longer accepts check-ins. You can reactivate it later from Ended habits."
                                 }
                             }
                         }

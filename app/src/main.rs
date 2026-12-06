@@ -9,6 +9,7 @@ use gummiband_core::{
 #[cfg(target_os = "android")]
 mod back;
 mod check_in;
+mod confirm;
 mod db;
 mod icon;
 mod labels;
@@ -22,7 +23,9 @@ mod overview;
 mod progress;
 mod readout;
 
+use confirm::{ConfirmEnd, End};
 use db::SqlitePersistence;
+use icon::{Icon, IconKind};
 use streak::Health;
 use wizard::HabitWizard;
 
@@ -268,6 +271,9 @@ fn HabitCard(
     let health = streak.map_or(Health::Steady, Health::of);
     let edge = health.edge();
     let habit = window.habit.clone();
+    // Achieved or Abandon tapped: the confirm is open.
+    let mut ending = use_signal(|| None::<End>);
+    let mut end_error = use_signal(|| None::<String>);
     // Tapping a day opens its check-in, tapping it again closes it.
     let toggle = use_callback(move |p: Period| {
         if selected() == Some(p) {
@@ -346,6 +352,48 @@ fn HabitCard(
                             frozen.set(None);
                         },
                     }
+                }
+                if let Some(e) = end_error() {
+                    div { class: "alert alert-error py-1", role: "alert", "{e}" }
+                }
+                // Quiet on purpose: ending a habit is rare, so it sits at the
+                // foot in white rather than next to the title.
+                div { class: "flex justify-end gap-1",
+                    button {
+                        class: "btn btn-sm border bg-base-100 font-semibold text-cerulean-700 {edge}",
+                        id: "achieve",
+                        onclick: move |_| ending.set(Some(End::Achieved)),
+                        Icon { kind: IconKind::Check }
+                        "Achieved"
+                    }
+                    button {
+                        class: "btn btn-sm border bg-base-100 font-semibold text-cerulean-700 {edge}",
+                        id: "abandon",
+                        onclick: move |_| ending.set(Some(End::Abandoned)),
+                        Icon { kind: IconKind::Cross, class: "text-missed" }
+                        "Abandon"
+                    }
+                }
+            }
+            if let Some(end) = ending() {
+                ConfirmEnd {
+                    title: window.habit.title.clone(),
+                    end,
+                    on_cancel: move |_| ending.set(None),
+                    on_confirm: {
+                        let store = store.clone();
+                        move |_| {
+                            // Close first, so a second tap cannot end it twice.
+                            ending.set(None);
+                            let habits = store.0.clone();
+                            spawn(async move {
+                                match habits.set_status(habit_id, end.status(), today()).await {
+                                    Ok(_) => on_change.call(()),
+                                    Err(e) => end_error.set(Some(e.to_string())),
+                                }
+                            });
+                        }
+                    },
                 }
             }
         }
