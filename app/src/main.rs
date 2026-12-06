@@ -216,7 +216,7 @@ fn EndedRow(store: Store, habit: Habit, on_change: EventHandler<()>) -> Element 
                 span { class: "ml-2 text-sm opacity-60", "{label}" }
             }
             button {
-                class: "btn btn-sm",
+                class: "btn btn-sm border-base-300 bg-base-100",
                 aria_label: "Reactivate {habit.title}",
                 onclick: move |_| {
                     let habits = store.0.clone();

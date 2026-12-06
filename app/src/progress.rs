@@ -74,7 +74,7 @@ pub fn ProgressChart(store: Store) -> Element {
                                 for r in Range::ALL {
                                     button {
                                         key: "{r.label()}",
-                                        class: if range() == r { "btn btn-xs btn-primary" } else { "btn btn-xs" },
+                                        class: if range() == r { "btn btn-xs btn-primary" } else { "btn btn-xs border-base-300 bg-base-100" },
                                         aria_pressed: range() == r,
                                         onclick: move |_| {
                                             range.set(r);
