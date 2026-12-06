@@ -11,7 +11,7 @@ for git hooks, Node + [aube](https://github.com/endevco/aube) for a build-time T
 - `core/` (`gummiband-core`): pure domain logic, no IO and no Dioxus. Host-testable.
 - `app/` (`gummiband`): the Dioxus UI and Android glue. Config in `app/Dioxus.toml`
   (`android_min_sdk_version` is set explicitly because dx's defaults disagree).
-- `input.css` + `package.json`: Tailwind/daisyUI source; output is `app/assets/app.css` (committed).
+- `input.css` + `package.json`: Tailwind/daisyUI source; output is `app/assets/app.css` (generated, gitignored).
 
 ## Setup
 
@@ -79,9 +79,11 @@ one. The `android:*` tasks call the mise-installed binary explicitly to avoid th
 ## CSS decision: aube pipeline, not dx
 
 Tailwind v4 + daisyUI v5 are built by the npm (aube) pipeline (`mise run css:build`), and the
-generated `app/assets/app.css` is committed and loaded with `asset!`. Reasons: the tool versions are pinned
-in `package.json`/`aube-lock.yaml`, the daisyUI component whitelist in `input.css` keeps the CSS
-small, and plain `cargo test`/`clippy` must compile `asset!("/assets/app.css")` without running dx.
+generated `app/assets/app.css` is gitignored and loaded with `asset!`. The tool versions are pinned
+in `package.json`/`aube-lock.yaml`, and the daisyUI component whitelist in `input.css` keeps the CSS
+small. `asset!("/assets/app.css")` fails to compile while the file is missing, so after cloning run
+`mise run css:build` once before a plain `cargo test`/`clippy`; the `test`, `check` and `android:*`
+tasks run it first.
 dx's built-in Tailwind support would hide the CLI version and does not help the daisyUI plugin
 resolve from `node_modules`. The `android:*` tasks run `css:build` first; rerun it (or
 `css:watch`) after changing classes.

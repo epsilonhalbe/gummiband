@@ -30,10 +30,12 @@ postinstall = "hk install"
 
 [tasks.test]
 description = "Run all tests"
+depends = ["css:build"]
 run = "cargo test --workspace"
 
 [tasks.check]
 description = "fmt + clippy + tests"
+depends = ["css:build"]
 run = [
   "cargo fmt --check",
   "cargo clippy --workspace --all-targets -- -D warnings",

@@ -1,6 +1,38 @@
-target/
-.claude/
-.env
-*_ltex.json
-node_modules/
+# Build output (`target` may be a symlink, hence no trailing slash)
+target
 dist/
+node_modules/
+*.apk
+*.aab
+*.idsig
+
+# Secrets: only the sops-encrypted .secrets.yaml is committed
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+age.txt
+*.agekey
+*.dec.yaml
+*.decrypted.*
+.secrets.yaml.tmp
+local.properties
+
+# Script leftovers (sed -i.bak in scripts/secrets.sh)
+*.bak
+
+# Tools and editors
+.claude/
+*_ltex.json
+.idea/
+.vscode/
+*.swp
+*~
+
+# OS
+.DS_Store
+
+app/assets/app.css
