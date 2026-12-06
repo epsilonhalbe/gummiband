@@ -81,12 +81,14 @@ fn label(level: Level) -> &'static str {
 }
 
 /// The panel for one cell of one habit. `on_change` fires after each save;
-/// `on_close` after Done.
+/// `on_close` after Done. `edge` is the border colour: the card's streak
+/// tint, as the panel is a white box on the card.
 #[component]
 pub fn CheckInPanel(
     store: Store,
     habit: Habit,
     cell: Cell,
+    edge: &'static str,
     on_change: EventHandler<()>,
     on_close: EventHandler<()>,
 ) -> Element {
@@ -186,7 +188,7 @@ pub fn CheckInPanel(
     let date = crate::labels::panel_title(cell.period);
 
     rsx! {
-        div { class: "mt-2 flex flex-col gap-2 rounded border border-base-300 p-2", id: "check-in-panel",
+        div { class: "flex flex-col gap-2.5 rounded-xl border bg-base-100 p-3 {edge}", id: "check-in-panel",
             div { class: "text-sm opacity-70", "{date}" }
             div { class: "grid grid-cols-3 gap-2",
                 for l in Level::ALL {

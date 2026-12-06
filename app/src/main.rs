@@ -22,6 +22,7 @@ mod progress;
 mod readout;
 
 use db::SqlitePersistence;
+use streak::Health;
 use wizard::HabitWizard;
 
 const TABS: [(Cadence, &str); 3] = [
@@ -244,32 +245,48 @@ fn HabitCard(
              ?.scrollIntoView({{inline:'center',block:'nearest'}})"
         ));
     });
+    // The streak over the whole history, read again whenever the cells
+    // change, which is when a check-in did.
+    let habit_id = window.habit.id;
+    let streak_store = store.clone();
+    let streak = use_resource(use_reactive!(|(window)| {
+        let habits = streak_store.0.clone();
+        async move {
+            let _ = window;
+            habits.streak(habit_id, today()).await.ok()
+        }
+    }));
+    let streak = streak().flatten();
+    let health = streak.map_or(Health::Steady, Health::of);
+    let edge = health.edge();
     let habit = window.habit.clone();
     rsx! {
-        div { class: "card card-border bg-base-100 mb-4",
-            div { class: "card-body p-4",
-                div { class: "flex items-center justify-between",
-                    h2 { class: "card-title",
+        div { class: "card border mb-4 {health.card()}",
+            div { class: "card-body gap-2.5 p-4",
+                div { class: "flex items-center justify-between gap-2",
+                    h2 { class: "card-title min-w-0",
                         "{window.habit.title}"
-                        streak::StreakBadge {
-                            store: store.clone(),
-                            habit: window.habit.id,
-                            cells: window.cells.clone(),
+                        if let Some(s) = streak {
+                            streak::StreakView { streak: s }
                         }
                     }
                     button {
-                        class: "btn btn-ghost btn-sm",
+                        class: "btn btn-ghost btn-sm text-cerulean-700",
                         aria_label: "Edit habit",
                         onclick: move |_| on_edit.call(habit.clone()),
                         "Edit"
                     }
                 }
-                div { id: "{strip_id}", class: "flex gap-1 overflow-x-auto pb-1",
+                // Its own white box, so the cells stay readable on a tinted card.
+                div {
+                    id: "{strip_id}",
+                    class: "flex gap-1 overflow-x-auto rounded-xl border bg-base-100 px-1 py-2 {edge}",
                     for (i , cell) in window.cells.iter().enumerate() {
                         CellView {
                             key: "{cell.period.key()}",
                             cell: cell.clone(),
                             is_today: i as i64 == WINDOW_PAST,
+                            open: selected() == Some(cell.period),
                             on_select: move |p: Period| selected.set(if selected() == Some(p) { None } else { Some(p) }),
                         }
                     }
@@ -281,6 +298,7 @@ fn HabitCard(
                         store: store.clone(),
                         habit: window.habit.clone(),
                         cell: cell.clone(),
+                        edge,
                         on_change: move |_| on_change.call(()),
                         on_close: move |_| selected.set(None),
                     }
@@ -290,12 +308,15 @@ fn HabitCard(
     }
 }
 
+/// One period of the strip. `open` marks the cell whose check-in is open
+/// below the strip with a halo, so it is clear which day is being edited.
 #[component]
-fn CellView(cell: Cell, is_today: bool, on_select: EventHandler<Period>) -> Element {
+fn CellView(cell: Cell, is_today: bool, open: bool, on_select: EventHandler<Period>) -> Element {
     let (top, bottom) = labels::cell_labels(cell.period);
     let kind = marker::MarkerKind::of_state(cell.state);
     let tone = kind.tone();
     let frame = cell_frame(cell.state, is_today);
+    let halo = if open { "ring-3 ring-cerulean-200" } else { "" };
     rsx! {
         div {
             class: "flex w-14 shrink-0 cursor-pointer flex-col items-center",
@@ -304,7 +325,7 @@ fn CellView(cell: Cell, is_today: bool, on_select: EventHandler<Period>) -> Elem
             "data-today": is_today.then_some("true"),
             span { class: "text-xs text-muted", "{top}" }
             span { class: "whitespace-nowrap text-xs", "{bottom}" }
-            div { class: "mt-1 flex h-9 w-9 items-center justify-center rounded-lg border text-lg {frame} {tone}",
+            div { class: "mt-1 flex h-9 w-9 items-center justify-center rounded-lg border text-lg {frame} {halo} {tone}",
                 marker::Marker { kind, label: kind.name() }
             }
         }
