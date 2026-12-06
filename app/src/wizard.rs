@@ -6,7 +6,7 @@ use dioxus::prelude::*;
 use gummiband_core::{
     Cadence, Direction, Error, FormError, Habit, HabitDraft, HabitEdit, HabitId, Level, Period,
     Status, Step, Target, TargetChange, TargetDraft, Tracker, VersionEdit, earliest_step,
-    latest_removable, target_in_effect,
+    latest_removable, log_value_text, target_in_effect,
 };
 
 use crate::labels::{target_since, target_text};
@@ -49,6 +49,25 @@ fn level_label(level: Level) -> &'static str {
         Level::Mini => "Mini",
         Level::Plus => "Plus",
         Level::Elite => "Elite",
+    }
+}
+
+/// The log-value version as the wizard shows it, before the name is typed too.
+fn log_value_label(tracker_name: &str) -> String {
+    match tracker_name.trim() {
+        "" => log_value_text("<tracker name>"),
+        name => log_value_text(name),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_log_value_version_follows_the_typed_tracker_name() {
+        assert_eq!(log_value_label(" Weight "), "Log Weight");
+        assert_eq!(log_value_label("  "), "Log <tracker name>");
     }
 }
 
@@ -395,6 +414,24 @@ pub fn HabitWizard(
                         for level in Level::ALL {
                             div { class: "flex flex-col gap-2",
                                 h3 { class: "font-semibold", "{level_label(level)}" }
+                                // The log-value version leads the minis while there is a
+                                // tracker; it follows the tracker name and has no Delete.
+                                if level == Level::Mini && tracker_on() {
+                                    div { id: "log-value-version", class: "flex flex-col gap-1",
+                                        div { class: "flex items-center gap-2",
+                                            input {
+                                                class: "input w-full",
+                                                value: "{log_value_label(&tracker_name())}",
+                                                readonly: true,
+                                                disabled: true,
+                                            }
+                                            span { class: "badge badge-ghost whitespace-nowrap", "tracker" }
+                                        }
+                                        p { class: "text-sm opacity-60",
+                                            "Logging the value counts as a mini. It follows the tracker name and goes when the tracker does."
+                                        }
+                                    }
+                                }
                                 for (i , v) in versions().into_iter().enumerate().filter(|(_, v)| v.level == level) {
                                     div { key: "{level.as_str()}-{i}", class: "flex gap-2",
                                         input {
