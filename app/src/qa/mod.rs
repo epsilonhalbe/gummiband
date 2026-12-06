@@ -3,4 +3,8 @@
 //! `main.rs` and `scripts/check-no-qa.sh`). The tests always build it.
 
 pub mod clock;
+#[cfg(feature = "qa")]
+mod intent;
+#[cfg(feature = "qa")]
+pub mod panel;
 pub mod seed;

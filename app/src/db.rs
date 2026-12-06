@@ -11,7 +11,12 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
+#[cfg(not(feature = "qa"))]
 pub const DB_FILE: &str = "gummiband.db";
+/// A QA build keeps its own database: seed data never mixes with real data,
+/// and the first QA launch always starts from a fresh one.
+#[cfg(feature = "qa")]
+pub const DB_FILE: &str = "gummiband-qa.db";
 
 /// Pure: where the database file lives inside an app data directory.
 pub fn db_path_in(data_dir: &Path) -> PathBuf {
@@ -515,7 +520,7 @@ mod tests {
     fn path_is_inside_data_dir() {
         assert_eq!(
             db_path_in(Path::new("/data/files")),
-            Path::new("/data/files/gummiband.db")
+            Path::new("/data/files").join(DB_FILE)
         );
     }
 

@@ -76,6 +76,17 @@ fn today() -> NaiveDate {
     qa::clock::shifted(chrono::Local::now().date_naive(), qa::clock::offset())
 }
 
+#[cfg(feature = "qa")]
+use qa::panel::QaBar;
+
+/// Without the `qa` feature there is no QA bar.
+#[cfg(not(feature = "qa"))]
+#[component]
+fn QaBar(store: Store, on_change: EventHandler<()>) -> Element {
+    let _ = (store, on_change);
+    rsx! {}
+}
+
 #[component]
 fn App() -> Element {
     // Dioxus runs `use_resource` inside the tokio runtime sqlx needs.
@@ -83,15 +94,21 @@ fn App() -> Element {
     #[cfg(target_os = "android")]
     back::use_back_to_background();
     let mut screen = use_signal(|| Screen::Habits);
+    // Bumped by the QA bar when the date or the data changed: the screens
+    // remount and read `today()` afresh. Stays 0 without the `qa` feature.
+    let mut epoch = use_signal(|| 0u32);
     rsx! {
         document::Stylesheet { href: APP_CSS }
         main { class: "mx-auto max-w-xl p-4 pb-32",
             match &*store.read() {
                 None => rsx! { span { class: "loading loading-spinner" } },
                 Some(Err(e)) => rsx! { div { class: "alert alert-error", "Database error: {e}" } },
-                Some(Ok(s)) => match screen() {
-                    Screen::Habits => rsx! { HabitsScreen { store: s.clone() } },
-                    Screen::Overview => rsx! { overview::OverviewScreen { store: s.clone() } },
+                Some(Ok(s)) => rsx! {
+                    QaBar { store: s.clone(), on_change: move |_| epoch += 1 }
+                    match screen() {
+                        Screen::Habits => rsx! { HabitsScreen { key: "{epoch}", store: s.clone() } },
+                        Screen::Overview => rsx! { overview::OverviewScreen { key: "{epoch}", store: s.clone() } },
+                    }
                 },
             }
         }
