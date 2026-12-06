@@ -10,6 +10,7 @@ use gummiband_core::{
 mod back;
 mod check_in;
 mod db;
+mod icon;
 mod labels;
 mod marker;
 mod streak;
@@ -299,6 +300,7 @@ fn HabitCard(
                         habit: window.habit.clone(),
                         cell: cell.clone(),
                         edge,
+                        on_clear: move |_| {},
                         on_change: move |_| on_change.call(()),
                         on_close: move |_| selected.set(None),
                     }
@@ -316,7 +318,11 @@ fn CellView(cell: Cell, is_today: bool, open: bool, on_select: EventHandler<Peri
     let kind = marker::MarkerKind::of_state(cell.state);
     let tone = kind.tone();
     let frame = cell_frame(cell.state, is_today);
-    let halo = if open { "ring-3 ring-cerulean-200" } else { "" };
+    let halo = if open {
+        "box-shadow: 0 0 0 3px var(--color-cerulean-200);"
+    } else {
+        ""
+    };
     rsx! {
         div {
             class: "flex w-14 shrink-0 cursor-pointer flex-col items-center",
@@ -325,7 +331,9 @@ fn CellView(cell: Cell, is_today: bool, open: bool, on_select: EventHandler<Peri
             "data-today": is_today.then_some("true"),
             span { class: "text-xs text-muted", "{top}" }
             span { class: "whitespace-nowrap text-xs", "{bottom}" }
-            div { class: "mt-1 flex h-9 w-9 items-center justify-center rounded-lg border text-lg {frame} {halo} {tone}",
+            div {
+                class: "mt-1 flex h-9 w-9 items-center justify-center rounded-lg border text-lg {frame} {tone}",
+                style: "{halo}",
                 marker::Marker { kind, label: kind.name() }
             }
         }
