@@ -2,7 +2,7 @@
 //! Every tap saves straight away; Done only closes the panel.
 
 use dioxus::prelude::*;
-use gummiband_core::{Cell, CheckInError, Habit, Level, PeriodState};
+use gummiband_core::{Cell, CheckInError, Habit, Level, PeriodState, VersionId};
 
 use crate::labels::{target_since, target_text};
 use crate::{Store, today};
@@ -30,6 +30,38 @@ fn parse_value(raw: &str) -> ValueInput {
     match text.replace(',', ".").parse::<f64>() {
         Ok(n) if n.is_finite() => ValueInput::Number(n),
         _ => ValueInput::Invalid,
+    }
+}
+
+/// What tapping a level chip does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    /// Save a check-in with this version.
+    Save(VersionId),
+    /// Select the log-value version but save nothing until a value is entered.
+    AwaitValue(VersionId),
+    /// The level has no active version.
+    Nothing,
+}
+
+/// The version a level chip picks: the first active one, which for a tracked
+/// mini is the log-value version. That one needs a value, so without one the
+/// user's own first mini is saved instead, or, if there is none, the log-value
+/// version waits for the value.
+fn pick(habit: &Habit, level: Level, value: Option<f64>) -> Pick {
+    let mut active = habit
+        .versions
+        .iter()
+        .filter(|v| v.level == level && !v.archived);
+    let Some(first) = active.clone().next() else {
+        return Pick::Nothing;
+    };
+    if !first.log_value || value.is_some() {
+        return Pick::Save(first.id);
+    }
+    match active.find(|v| !v.log_value) {
+        Some(own) => Pick::Save(own.id),
+        None => Pick::AwaitValue(first.id),
     }
 }
 
@@ -78,15 +110,34 @@ pub fn CheckInPanel(
     // The working value: taps update it at once, so quick taps on - and +
     // build on each other instead of on the last saved prop.
     let working = use_signal(|| cell.value);
+    // The chosen version, ahead of the saved one: a picked log-value version
+    // waits here for its value.
+    let chosen = use_signal(|| cell.version);
     let nonce = use_signal(|| 0u32);
     let value = working();
+    let log_id = habit.versions.iter().find(|v| v.log_value).map(|v| v.id);
+    let is_log = move |id: VersionId| log_id == Some(id);
+    let log_name = habit
+        .tracker
+        .as_ref()
+        .map_or(String::new(), |t| t.name.clone());
     let save = {
         let store = store.clone();
         let habit_id = habit.id;
         let period = cell.period;
         move |level: Level, version, value: Option<f64>| {
+            // The log-value version is the value: it cannot go without one.
+            if value.is_none() && is_log(version) {
+                let mut e = error;
+                e.set(Some(format!("Enter your {log_name} to check in.")));
+                let mut n = nonce;
+                n += 1;
+                return;
+            }
             let mut w = working;
             w.set(value);
+            let mut c = chosen;
+            c.set(Some(version));
             let habits = store.0.clone();
             spawn(async move {
                 match habits
@@ -111,6 +162,8 @@ pub fn CheckInPanel(
             shown.set(None);
             let mut w = working;
             w.set(None);
+            let mut c = chosen;
+            c.set(None);
             spawn(async move {
                 match habits.clear(habit_id, period, today()).await {
                     Ok(()) => {
@@ -144,13 +197,13 @@ pub fn CheckInPanel(
                                 if done_level == Some(l) {
                                     return;
                                 }
-                                let pick = habit
-                                    .versions
-                                    .iter()
-                                    .find(|v| v.level == l && !v.archived)
-                                    .map(|v| v.id);
-                                if let Some(v) = pick {
-                                    save(l, v, value);
+                                match pick(&habit, l, value) {
+                                    Pick::Save(v) => save(l, v, value),
+                                    Pick::AwaitValue(v) => {
+                                        let mut c = chosen;
+                                        c.set(Some(v));
+                                    }
+                                    Pick::Nothing => {}
                                 }
                             }
                         },
@@ -166,18 +219,38 @@ pub fn CheckInPanel(
                             key: "{v.id.0}",
                             id: "version-{v.id.0}",
                             disabled: v.archived,
-                            class: if v.archived { "btn btn-sm btn-secondary opacity-50" } else if cell.version == Some(v.id) { "btn btn-sm btn-secondary" } else { "btn btn-sm btn-outline" },
+                            class: if v.archived { "btn btn-sm btn-secondary opacity-50" } else if chosen() == Some(v.id) { "btn btn-sm btn-secondary" } else { "btn btn-sm btn-outline" },
                             onclick: {
                                 let save = save.clone();
                                 let id = v.id;
-                                move |_| save(l, id, value)
+                                let log_value = v.log_value;
+                                move |_| {
+                                    if log_value && value.is_none() {
+                                        // Picked, not saved: the value stepper below is the check-in.
+                                        let mut c = chosen;
+                                        c.set(Some(id));
+                                        error.set(None);
+                                    } else {
+                                        save(l, id, value)
+                                    }
+                                }
                             },
                             "{v.text}"
                         }
                     }
                 }
             }
-            if let (Some(tracker), Some(level), Some(version)) = (&habit.tracker, done_level, cell.version) {
+            if let (Some(tracker), Some(version)) = (&habit.tracker, chosen()) {
+                if is_log(version) && value.is_none() {
+                    p { class: "text-sm", id: "log-value-hint",
+                        "Enter your {tracker.name} to check in."
+                    }
+                }
+            }
+            if let (Some(tracker), Some((level, version))) = (
+                &habit.tracker,
+                chosen().and_then(|id| habit.versions.iter().find(|v| v.id == id)).map(|v| (v.level, v.id)),
+            ) {
                 div { class: "flex items-center gap-2", id: "value-stepper",
                     span { class: "text-sm", "{tracker.name}" }
                     button {
@@ -259,6 +332,78 @@ pub fn CheckInPanel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gummiband_core::{Cadence, HabitId, Period, Status, StatusChange, Tracker, Version};
+    use uuid::Uuid;
+
+    fn v(n: u128, level: Level, log_value: bool, archived: bool) -> Version {
+        Version {
+            id: VersionId(Uuid::from_u128(n)),
+            level,
+            text: format!("v{n}"),
+            archived,
+            log_value,
+        }
+    }
+
+    fn habit(versions: Vec<Version>) -> Habit {
+        let created = Period::containing(
+            Cadence::Daily,
+            chrono::NaiveDate::from_ymd_opt(2026, 11, 22).unwrap(),
+        );
+        Habit {
+            id: HabitId(Uuid::from_u128(99)),
+            title: "Weigh".into(),
+            why: String::new(),
+            what: String::new(),
+            if_not: String::new(),
+            cadence: Cadence::Daily,
+            created,
+            tracker: Some(Tracker {
+                name: "Weight".into(),
+                unit: "kg".into(),
+            }),
+            targets: vec![],
+            versions,
+            history: vec![StatusChange {
+                status: Status::Active,
+                from: created,
+            }],
+        }
+    }
+
+    fn id(n: u128) -> VersionId {
+        VersionId(Uuid::from_u128(n))
+    }
+
+    #[test]
+    fn with_a_value_the_mini_chip_picks_the_log_value_version() {
+        let h = habit(vec![
+            v(1, Level::Mini, true, false),
+            v(2, Level::Mini, false, false),
+        ]);
+        assert_eq!(pick(&h, Level::Mini, Some(80.0)), Pick::Save(id(1)));
+    }
+
+    #[test]
+    fn without_a_value_the_mini_chip_picks_the_users_own_mini() {
+        let h = habit(vec![
+            v(1, Level::Mini, true, false),
+            v(2, Level::Mini, false, true),
+            v(3, Level::Mini, false, false),
+        ]);
+        assert_eq!(pick(&h, Level::Mini, None), Pick::Save(id(3)));
+    }
+
+    #[test]
+    fn a_lone_log_value_version_waits_for_the_value() {
+        let h = habit(vec![
+            v(1, Level::Mini, true, false),
+            v(2, Level::Plus, false, false),
+        ]);
+        assert_eq!(pick(&h, Level::Mini, None), Pick::AwaitValue(id(1)));
+        assert_eq!(pick(&h, Level::Plus, None), Pick::Save(id(2)));
+        assert_eq!(pick(&h, Level::Elite, None), Pick::Nothing);
+    }
 
     #[test]
     fn a_decimal_comma_is_a_dot() {
