@@ -1611,7 +1611,8 @@ async fn streak_counts_the_whole_history_not_the_window<P: Persistence>(h: Habit
         s,
         Streak {
             count: 20,
-            at_risk: false
+            at_risk: false,
+            broken: false
         }
     );
 }
@@ -1625,16 +1626,18 @@ async fn streak_tolerates_one_miss_and_resets_on_two<P: Persistence>(h: Habits<P
         s,
         Streak {
             count: 3,
-            at_risk: true
+            at_risk: true,
+            broken: false
         }
     );
-    // Days 4 and 5 missed, day 6 pending.
+    // Days 4 and 5 missed, day 6 pending: the running streak is broken.
     let s = h.streak(habit.id, day(6)).await.unwrap();
     assert_eq!(
         s,
         Streak {
             count: 0,
-            at_risk: false
+            at_risk: false,
+            broken: true
         }
     );
     // A done day 6 starts over.
@@ -1644,7 +1647,8 @@ async fn streak_tolerates_one_miss_and_resets_on_two<P: Persistence>(h: Habits<P
         s,
         Streak {
             count: 1,
-            at_risk: false
+            at_risk: false,
+            broken: false
         }
     );
 }
@@ -1660,7 +1664,8 @@ async fn streaks_belong_to_their_habit<P: Persistence>(h: Habits<P>) {
         s,
         Streak {
             count: 2,
-            at_risk: false
+            at_risk: false,
+            broken: false
         }
     );
 }
@@ -1858,7 +1863,8 @@ async fn streak_skips_the_gap_between_end_and_reactivation<P: Persistence>(h: Ha
         s,
         Streak {
             count: 4,
-            at_risk: false
+            at_risk: false,
+            broken: false
         }
     );
 }
@@ -1875,7 +1881,13 @@ async fn misses_either_side_of_a_gap_are_consecutive<P: Persistence>(h: Habits<P
         .await
         .unwrap();
     let s = h.streak(habit.id, day(7)).await.unwrap();
-    assert_eq!(s, Streak::default());
+    assert_eq!(
+        s,
+        Streak {
+            broken: true,
+            ..Streak::default()
+        }
+    );
     // A done day 6 instead: one tolerated miss, no reset.
     check_in_days(&h, &habit, &[6]).await;
     let s = h.streak(habit.id, day(7)).await.unwrap();
@@ -1883,7 +1895,8 @@ async fn misses_either_side_of_a_gap_are_consecutive<P: Persistence>(h: Habits<P
         s,
         Streak {
             count: 3,
-            at_risk: false
+            at_risk: false,
+            broken: false
         }
     );
 }
