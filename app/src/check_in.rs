@@ -214,6 +214,7 @@ pub fn CheckInPanel(
                                 }
                             }
                         },
+                        crate::marker::Marker { kind: crate::marker::MarkerKind::of_level(l), label: l.as_str(), decorative: true }
                         "{label(l)}"
                     }
                 }
