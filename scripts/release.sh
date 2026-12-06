@@ -17,7 +17,7 @@ age_key="${SOPS_AGE_KEY_FILE:-$HOME/.config/mise/age.txt}"
 secrets="${SECRETS_FILE:-$root/.secrets.yaml}"
 out_dir="${OUT_DIR:-$root/dist}"
 dx="$(mise where cargo:dioxus-cli)/bin/dx"
-gradle_dir="$root/target/dx/gummiband-app/release/android/app"
+gradle_dir="$root/target/dx/gummiband/release/android/app"
 
 [ -e "$secrets" ] || { echo "$secrets missing; see README, section Release" >&2; exit 1; }
 

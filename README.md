@@ -9,7 +9,7 @@ for git hooks, Node + [aube](https://github.com/endevco/aube) for a build-time T
 ## Layout
 
 - `core/` (`gummiband-core`): pure domain logic, no IO and no Dioxus. Host-testable.
-- `app/` (`gummiband-app`): the Dioxus UI and Android glue. Config in `app/Dioxus.toml`
+- `app/` (`gummiband`): the Dioxus UI and Android glue. Config in `app/Dioxus.toml`
   (`android_min_sdk_version` is set explicitly because dx's defaults disagree).
 - `input.css` + `package.json`: Tailwind/daisyUI source; output is `app/assets/app.css` (committed).
 

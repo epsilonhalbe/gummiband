@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Display name is not decided; it is set here as a literal label because
-         dx derives @string/app_name from the crate name ("GummibandApp").
+         dx derives @string/app_name from the crate name ("Gummiband").
          allowBackup="false": the JSON export is the backup (PRD section 9).
          Keeps the SQLite file and its WAL side files out of Auto Backup, so
          they are never restored half-way. -->
