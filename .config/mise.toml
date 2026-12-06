@@ -75,6 +75,14 @@ depends = ["css:build"]
 dir = "app"
 run = "\"$(mise where cargo:dioxus-cli)/bin/dx\" build --android"
 
+[tasks."android:adb"]
+description = "Run adb with any arguments, e.g. `mise run android:adb devices`"
+run = "adb"
+
+[tasks."release:install"]
+description = "Install dist/gummiband-release.apk on the connected phone (replaces a build signed with the same key)"
+run = "adb install -r dist/gummiband-release.apk"
+
 [tasks."android:doctor"]
 description = "Check the Android toolchain"
 run = "\"$(mise where cargo:dioxus-cli)/bin/dx\" doctor"
@@ -92,7 +100,7 @@ description = "Edit .secrets.yaml (sops decrypts into $EDITOR and re-encrypts)"
 run = "scripts/secrets.sh edit"
 
 [tasks."release:keystore"]
-description = "Interactive keytool wrapper: create the release keystore, print base64 for .secrets.yaml"
+description = "Interactive keytool wrapper: create the release keystore and store it and its passwords in .secrets.yaml"
 run = "scripts/keystore.sh"
 
 [tasks."release:build"]

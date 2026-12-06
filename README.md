@@ -114,6 +114,21 @@ is loaded by mise and gitignored. gitleaks guards the hooks.
 Keys: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. With keytool's default PKCS12
 keystore `KEY_PASSWORD` must equal `KEYSTORE_PASSWORD` (keytool ignores a separate key password).
 
+## Phone over adb
+
+On the phone: Settings > About phone > tap *Build number* seven times, then Settings > System >
+Developer options > turn on *USB debugging*. Connect it by USB and accept the "Allow USB debugging?"
+prompt on the phone (tick *Always allow*). macOS needs no driver. `mise run android:adb devices`
+should list it as `device` (`unauthorized` means the prompt was not accepted: unplug, replug, accept).
+
+Wireless instead (Android 11+): Developer options > *Wireless debugging* on, same Wi-Fi as the Mac, then
+`mise run android:adb pair <ip>:<pairing port>` (code shown under *Pair device with pairing code*) and
+`mise run android:adb connect <ip>:<port>` (the port on the main Wireless debugging screen).
+
+`mise run android:adb <args>` runs plain adb; `mise run release:install` installs the signed APK.
+A debug build with the same application id but another key must be uninstalled first
+(`mise run android:adb uninstall me.diceand.gummiband`).
+
 ## Release
 
 Application id `me.diceand.gummiband` (set in `app/Dioxus.toml`; do not change after the first
@@ -123,9 +138,7 @@ One-time setup:
 
 ```sh
 mise run secrets:age-key     # your age key + recipient in .sops.yaml
-mise run release:keystore    # interactive keytool; KEYSTORE_BASE64 goes to the clipboard, offers to save the .jks
-mise run secrets:init
-mise run secrets:edit        # paste KEYSTORE_BASE64, the passwords and the alias
+mise run release:keystore    # asks for a password and your name, writes keystore + passwords + alias into .secrets.yaml (creates it if missing), offers to save the .jks
 git add .sops.yaml .secrets.yaml && git commit
 ```
 
@@ -133,7 +146,7 @@ Then `mise run release:build` writes the signed, verified `dist/gummiband-releas
 It lets dx and gradle build the unsigned release APK first, with no secrets in their environment,
 and only then decrypts: the keystore goes into a private temp dir that is removed on exit, and the
 passwords exist only in `apksigner`'s environment (zipalign and `apksigner` are the last steps). dx's own signing (`[android.signing]`) is deliberately not used: dx 0.7.10 writes the
-passwords in plain text into the generated `build.gradle.kts`. Install with `adb install dist/gummiband-release.apk`.
+passwords in plain text into the generated `build.gradle.kts`. Install with `mise run release:install` (adb: see below).
 
 Auto Backup is switched off (`android:allowBackup="false"` in the custom manifest) because the JSON
 export is the backup. dx cannot set `<application>` attributes, hence `[application] android_manifest`;
