@@ -39,6 +39,7 @@ depends = ["css:build"]
 run = [
   "cargo fmt --check",
   "cargo clippy --workspace --all-targets -- -D warnings",
+  "cargo clippy -p gummiband --all-targets --features qa -- -D warnings",
   "cargo test --workspace",
 ]
 
@@ -82,6 +83,32 @@ run = [
   "../scripts/android-res.sh debug",
   "\"$(mise where cargo:dioxus-cli)/bin/dx\" build --android",
 ]
+
+[tasks."qa:serve"]
+description = "Like android:serve, with the debug-only `qa` feature (clock offset, seed data)"
+depends = ["css:build"]
+dir = "app"
+run = [
+  "../scripts/android-res.sh debug",
+  "\"$(mise where cargo:dioxus-cli)/bin/dx\" serve --android --features qa",
+]
+
+[tasks."qa:build"]
+description = "Like android:build, with the debug-only `qa` feature"
+depends = ["css:build"]
+dir = "app"
+run = [
+  "../scripts/android-res.sh debug",
+  "\"$(mise where cargo:dioxus-cli)/bin/dx\" build --android --features qa",
+]
+
+[tasks."qa:launch"]
+description = "Restart the installed QA build with a clock offset and optional seeding, e.g. `mise run qa:launch -30 seed`"
+run = "scripts/qa-launch.sh"
+
+[tasks."qa:check-release"]
+description = "Fail if an APK (default dist/gummiband-release.apk) contains the qa feature"
+run = "scripts/check-no-qa.sh"
 
 [tasks."android:adb"]
 description = "Run adb with any arguments, e.g. `mise run android:adb devices`"

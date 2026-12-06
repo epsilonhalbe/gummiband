@@ -57,4 +57,6 @@ KEYSTORE_PASSWORD="$(get KEYSTORE_PASSWORD)" KEY_PASSWORD="$(get KEY_PASSWORD)" 
   --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
   --out "$signed" "$tmp/aligned.apk"
 "$build_tools/apksigner" verify --print-certs "$signed"
+# 6. the debug-only QA tools (cargo feature `qa`) must not be in it.
+"$root/scripts/check-no-qa.sh" "$signed"
 echo "signed release APK: $signed"
