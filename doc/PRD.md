@@ -72,7 +72,7 @@ The glossary is the source. In short: a **habit** has a **cadence**, **versions*
 
 ### Check-ins
 - One check-in per habit per period. Logging again replaces it; clearing it turns the period back into missed (or pending, if current).
-- A check-in has a level and a version of that level. If the habit has a tracker it may also have a value. **A value can only be recorded as part of a check-in.**
+- A check-in has a level and a version of that level. If the habit has a tracker it may also have a value. **A value can only be recorded as part of a check-in.** A check-in with the **log-value version** must have a value (see Tracker and targets); with any other version the value stays optional.
 - New check-ins and backfill can pick only active versions.
 - **Backfill** (set, change or clear) works on any done, missed or pending period inside the window. Future periods and gaps are rejected.
 
@@ -92,13 +92,18 @@ The glossary is the source. In short: a **habit** has a **cadence**, **versions*
 - The cadence is locked after creation. The tracker's unit is locked once any value has been recorded. Title, why, what, if-not, the tracker's name, versions and targets stay editable within the rules below.
 
 ### Versions
-- Every level needs at least one active version, always.
+- Every level needs at least one active version, always. For a tracked habit the log-value version alone fills the mini level.
 - "Delete" in the UI **archives** a version. Past check-ins keep pointing at it, and history shows it greyed out. It can no longer be chosen. **Archiving the last active version of a level is blocked.**
 - A version keeps its identity when its text is edited, and history shows the current text. A real change means archiving the version and adding a new one.
 - Version text is free text; it may mention the tracked value ("sleep ≥ 8 h") but nothing is parsed from it.
+- The **log-value version** is the one exception to free versions (ticket [#65](https://github.com/epsilonhalbe/gummiband/issues/65)); see Tracker and targets.
 
 ### Tracker and targets
 - A tracker has a name, a unit and optionally **targets**.
+- **Log-value version.** While a habit has a tracker, its mini level always contains the version "Log <tracker name>" (e.g. "Log Weight"), so the smallest way of showing up is recording the measurement. It is a real version row with a marker (`logValue` in the export), not derived at read time, so check-ins and the export point at it like any other version.
+  - It is added when a habit is created with a tracker or a tracker is added later, and is **listed first** among the versions. Removing the tracker archives it; adding a tracker again restores the same version (same id) with the new name.
+  - It is **protected**: its text follows the tracker name, and it cannot be edited or archived while the tracker exists. The user's other mini versions stay free, so the last of them may be archived while the log-value version remains; removing the tracker then needs another active mini.
+  - Picking it in a check-in **requires a value**: the value stepper is the check-in.
 - Targets form a **ladder of dated steps**, each with a direction (`atLeast` or `atMost`), a value and the first period it applies from. A value is judged against the target **in effect for its period**; before the first step no target applies and there is no hit marker.
 - A target marks whether a value hit it; **it never decides the level.**
 - A new target starts in the **current period** and never applies to earlier ones, so past hit markers never change. At most one step starts in any period: setting a new target when the latest step already starts this period replaces it.
@@ -121,7 +126,7 @@ The app has two screens behind a bottom navigation: **Habits** and **Overview**.
 
 **Check-in (tap a cell).** The check-in expands inline under the card and **saves on every tap**:
 1. Level chips: mini, plus, elite.
-2. Version chips for that level (active versions; an archived version stays visible only if it is already selected).
+2. Version chips for that level (active versions; an archived version stays visible only if it is already selected). For a tracked habit the mini chips start with "Log <tracker name>". Picking it without a value saves nothing yet: it is selected, the value stepper shows with "Enter your <tracker name> to check in.", and the first value saves the check-in. Tapping the Mini level chip picks it when a value is already entered, otherwise the user's own first mini (or waits for the value when it is the only mini).
 3. If the habit has a tracker: a value stepper (− and + in steps of 0.5, plus a number input) showing the **target in effect for the period being edited** and a "target hit" marker. Backfilling an old week shows the old target.
 4. Clear and Done.
 
@@ -130,11 +135,11 @@ Tapping a future period or a gap rejects with a short message. Backfill is the s
 ### 4.2 Habit form (3-step wizard)
 1. **Basics:** title, why, what, if not.
 2. **Cadence and tracker:** cadence (locked on existing habits), an optional tracker with name, unit (locked once values exist) and targets.
-3. **Versions:** mini, plus and elite lists with add and Delete (which archives). Existing habits also get **Mark achieved** and **Abandon** here, with a note that they take effect immediately: today no longer accepts check-ins.
+3. **Versions:** mini, plus and elite lists with add and Delete (which archives). While the tracker is switched on, the mini list starts with a read-only "Log <tracker name>" row (following the name typed in step 2, no Delete), which on its own satisfies the mini level. Existing habits also get **Mark achieved** and **Abandon** here, with a note that they take effect immediately: today no longer accepts check-ins.
 
 **Targets in step 2.** A new tracker offers a first target (direction and value). For a tracker that already has targets the step shows the target in effect (e.g. "≤ 80 kg since W40"), a **Set a new target…** button that opens direction and value fields, a **Remove** for the latest step only, and a **History (n)** row that expands the earlier steps read-only, marked locked.
 
-**Validation on save.** Title is required; every level needs at least one active version and every active version needs text; a tracker needs a name and a unit; a target needs a number. A failed save **jumps to the earliest step that has an error** and lists all errors at the top.
+**Validation on save.** Title is required; every level needs at least one active version (for mini, the log-value version counts while there is a tracker) and every active version needs text; a tracker needs a name and a unit; a target needs a number. A failed save **jumps to the earliest step that has an error** and lists all errors at the top.
 
 ### 4.3 Overview screen
 - A **floating header** stays pinned while scrolling: the 30 days (default) / 90 days / All chips, a single shared **date axis**, and the **tap readout**. The date axis is the only place dates appear.
@@ -161,6 +166,7 @@ A single JSON document handed to the Android share sheet as plain text. It inclu
 - `statusHistory` lists `{status, from}` where `from` is the first period the status applies to; the first entry marks the creation period.
 - `tracked` has one entry per finished active period: done periods carry `level`, `version` (the version id) and optionally `value`; missed periods are `level: null`. The current period appears only once done; gaps are left out. `level` always matches the version's level.
 - `tracker.targets` are ascending by `from`, at most one step per `from`; a tracker without a target omits `targets`.
+- `versions` list the log-value version first; it alone carries `"logValue": true` (omitted on every other version, so it is an optional field and `schemaVersion` stays 1). It stays in the export, archived, after its tracker is removed.
 
 ```json
 {
@@ -183,6 +189,7 @@ A single JSON document handed to the Android share sheet as plain text. It inclu
       ]
     },
     "versions": [
+      {"id": "5e0b7c3a-9d2f-4a61-b8e4-3c1d2f6a7b90", "level": "mini", "text": "Log weight", "archived": false, "logValue": true},
       {"id": "9c1e5a40-2b7d-4e1a-8f3c-7d6e5f4a3b21", "level": "mini", "text": "Step on the scale", "archived": false},
       {"id": "b7a4d2f0-1c3e-4a5b-9d8e-0f1a2b3c4d5e", "level": "plus", "text": "Log it", "archived": false},
       {"id": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f", "level": "elite", "text": "Log it and adjust the plan", "archived": true}
@@ -191,7 +198,7 @@ A single JSON document handed to the Android share sheet as plain text. It inclu
     "tracked": [
       {"period": "2026-W45", "level": "plus", "version": "b7a4d2f0-1c3e-4a5b-9d8e-0f1a2b3c4d5e", "value": 83.2},
       {"period": "2026-W46", "level": null},
-      {"period": "2026-W47", "level": "mini", "version": "9c1e5a40-2b7d-4e1a-8f3c-7d6e5f4a3b21", "value": 82.6}
+      {"period": "2026-W47", "level": "mini", "version": "5e0b7c3a-9d2f-4a61-b8e4-3c1d2f6a7b90", "value": 82.6}
     ]
   }]
 }
@@ -279,5 +286,6 @@ Nothing below blocks the spec, but each must be verified early in the build, bef
 | [#9 Architecture](https://github.com/epsilonhalbe/gummiband/issues/9) | Two crates, `Persistence` trait with fake and sqlx adapters, `Habits` facade, proptest, keep Tailwind and daisyUI. |
 | [#10 Chart look and interaction](https://github.com/epsilonhalbe/gummiband/issues/10) | Overview with a floating header, point plot with ✕ for missed, 10 px per day with scrolling, stepped target on value charts. Prototype: branch `prototype/charts` (`83a0dd3`; three variants at `dbf93a7`). |
 | [#11 Habit form: setting a target over time](https://github.com/epsilonhalbe/gummiband/issues/11) | Dated target ladder, rules for creating, editing and showing steps. |
+| [#65 Tracked habits: one mini version is always "log the value"](https://github.com/epsilonhalbe/gummiband/issues/65) | The protected log-value mini version: a real, marked version row (`version.log_value`, export `logValue`), listed first, required value in a check-in. |
 
 The prototype and research branches are throwaway primary sources and are never merged.
