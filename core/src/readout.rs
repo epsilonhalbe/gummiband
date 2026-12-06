@@ -121,12 +121,14 @@ mod tests {
                     level: Level::Mini,
                     text: "Step on the scale".into(),
                     archived: false,
+                    log_value: false,
                 },
                 Version {
                     id: VersionId(Uuid::from_u128(2)),
                     level: Level::Plus,
                     text: "Old routine".into(),
                     archived: true,
+                    log_value: false,
                 },
             ],
             history: vec![StatusChange {

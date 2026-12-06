@@ -22,10 +22,15 @@ CREATE TABLE version (
     habit_id INTEGER NOT NULL REFERENCES habit (id),
     level TEXT NOT NULL CHECK (level IN ('mini', 'plus', 'elite')),
     text TEXT NOT NULL,
-    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))
+    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+    -- The log-value version of a tracked habit ("Log <tracker name>"): a mini
+    -- version whose text follows the tracker name. At most one per habit.
+    log_value INTEGER NOT NULL DEFAULT 0 CHECK (log_value IN (0, 1)),
+    CHECK (log_value = 0 OR level = 'mini')
 );
 
 CREATE INDEX version_habit ON version (habit_id);
+CREATE UNIQUE INDEX version_log_value ON version (habit_id) WHERE log_value = 1;
 
 -- One check-in per habit per period. The version's level is stored too so a
 -- check-in survives its version being archived.

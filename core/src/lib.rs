@@ -21,8 +21,8 @@ pub mod test_support;
 pub use export::export_json;
 pub use form::{FormError, FormField, Step, earliest_step};
 pub use habit::{
-    Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate, Level, NewHabit, PeriodState, Status,
-    StatusChange, Tracker, Version, VersionEdit, VersionId,
+    Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate, Level, LogValueChange, NewHabit,
+    PeriodState, Status, StatusChange, Tracker, Version, VersionEdit, VersionId, log_value_text,
 };
 pub use habits::{
     ArchiveError, Cell, CheckIn, CheckInError, Error, HabitWindow, Habits, TargetError,

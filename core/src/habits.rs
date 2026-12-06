@@ -7,8 +7,9 @@ use crate::streak::streak;
 use crate::target::latest_removable;
 use crate::{
     Cadence, Direction, FormError, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate,
-    Level, NewHabit, Period, PeriodState, Persistence, Status, StatusChange, StorageError, Streak,
-    Target, TargetChange, TargetDraft, Tracker, VersionId, WINDOW_FUTURE, WINDOW_PAST,
+    Level, LogValueChange, NewHabit, Period, PeriodState, Persistence, Status, StatusChange,
+    StorageError, Streak, Target, TargetChange, TargetDraft, Tracker, VersionId, WINDOW_FUTURE,
+    WINDOW_PAST, log_value_text,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +50,8 @@ pub enum CheckInError {
     NoTracker,
     /// The value is not a finite number.
     InvalidValue,
+    /// The log-value version was picked without a value: the value is the check-in.
+    ValueRequired,
 }
 
 /// Why removing the latest target step was refused.
@@ -116,6 +119,7 @@ impl std::fmt::Display for CheckInError {
             CheckInError::VersionArchived => "That version is archived.",
             CheckInError::NoTracker => "This habit has no tracker to record a value in.",
             CheckInError::InvalidValue => "The value must be a number.",
+            CheckInError::ValueRequired => "Enter the value: logging it is the check-in.",
         })
     }
 }
@@ -128,6 +132,8 @@ pub enum ArchiveError {
     UnknownVersion,
     /// It is the only active version of its level.
     LastActive(Level),
+    /// It is the log-value version, which stays while the habit has a tracker.
+    LogValue,
 }
 
 impl std::fmt::Display for ArchiveError {
@@ -141,6 +147,9 @@ impl std::fmt::Display for ArchiveError {
                 f,
                 "A {} version is needed: add another before deleting this one.",
                 level.as_str()
+            ),
+            ArchiveError::LogValue => f.write_str(
+                "This version logs the tracked value and stays while the habit has a tracker.",
             ),
         }
     }
@@ -251,7 +260,9 @@ impl<P: Persistence> Habits<P> {
             .filter(|(_, t)| !t.is_empty())
             .collect();
         for level in Level::ALL {
-            if !versions.iter().any(|(l, _)| *l == level) {
+            // A tracker brings the log-value version, which fills the mini level.
+            let logged = level == Level::Mini && tracker.is_some();
+            if !logged && !versions.iter().any(|(l, _)| *l == level) {
                 errors.push(missing_version(level));
             }
         }
@@ -259,7 +270,9 @@ impl<P: Persistence> Habits<P> {
             errors.sort_by_key(|e| e.field.step());
             return Err(Error::Validation(errors));
         }
+        let log_value = tracker.as_ref().map(|t| log_value_text(&t.name));
         let habit = NewHabit {
+            log_value,
             title,
             why: draft.why.trim().to_string(),
             what: draft.what.trim().to_string(),
@@ -292,8 +305,19 @@ impl<P: Persistence> Habits<P> {
         }
         let mut edited: Vec<(VersionId, String)> = Vec::new();
         let mut added: Vec<(Level, String)> = Vec::new();
+        let log = habit.versions.iter().find(|v| v.log_value);
         for v in &edit.versions {
             let text = v.text.trim().to_string();
+            // The log-value version follows the tracker: sent unchanged it is
+            // ignored, any other text is refused.
+            if let Some(log) = log.filter(|l| v.id == Some(l.id)) {
+                if text != log.text {
+                    return Err(Error::Invalid(
+                        "The log version follows the tracker name and can't be edited.".into(),
+                    ));
+                }
+                continue;
+            }
             match v.id {
                 Some(id) => {
                     let known = habit
@@ -320,14 +344,19 @@ impl<P: Persistence> Habits<P> {
         }
         for level in Level::ALL {
             let untouched = habit.versions.iter().any(|e| {
-                e.level == level && !e.archived && !edit.versions.iter().any(|v| v.id == Some(e.id))
+                e.level == level
+                    && !e.archived
+                    && !e.log_value
+                    && !edit.versions.iter().any(|v| v.id == Some(e.id))
             });
+            // The log-value version fills the mini level while there is a tracker.
+            let logged = level == Level::Mini && tracker.is_some();
             let has_text = edited
                 .iter()
                 .any(|(id, _)| level_of(&habit, *id) == Some(level))
                 || added.iter().any(|(l, _)| *l == level);
             let blank_existing = errors.iter().any(|e| e.field == FormField::Versions(level));
-            if !untouched && !has_text && !blank_existing {
+            if !untouched && !has_text && !blank_existing && !logged {
                 errors.push(missing_version(level));
             }
         }
@@ -380,7 +409,28 @@ impl<P: Persistence> Habits<P> {
                 });
             }
         }
+        let log_value = match (&tracker, log) {
+            (Some(t), log) => {
+                let text = log_value_text(&t.name);
+                match log {
+                    None => LogValueChange::Add(text),
+                    Some(l) => {
+                        if l.text != text {
+                            edited.push((l.id, text));
+                        }
+                        if l.archived {
+                            LogValueChange::Restore(l.id)
+                        } else {
+                            LogValueChange::Keep
+                        }
+                    }
+                }
+            }
+            (None, Some(l)) if !l.archived => LogValueChange::Archive(l.id),
+            (None, _) => LogValueChange::Keep,
+        };
         let update = HabitUpdate {
+            log_value,
             id: habit.id,
             title,
             tracker,
@@ -414,6 +464,9 @@ impl<P: Persistence> Habits<P> {
             .ok_or(ArchiveError::UnknownVersion)?;
         if v.archived {
             return Ok(habit);
+        }
+        if v.log_value && habit.tracker.is_some() {
+            return Err(ArchiveError::LogValue.into());
         }
         // The last-active guard runs inside the store, atomically with the update.
         Ok(self.store.archive_version(habit.id, version).await??)
@@ -625,6 +678,10 @@ impl<P: Persistence> Habits<P> {
             .any(|c| c.habit == habit.id && c.period == period && c.version == version);
         if v.archived && !stored {
             return Err(CheckInError::VersionArchived.into());
+        }
+        // Picking the log-value version means logging the value.
+        if v.log_value && value.is_none() {
+            return Err(CheckInError::ValueRequired.into());
         }
         if let Some(value) = value {
             if habit.tracker.is_none() {

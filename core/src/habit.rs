@@ -52,6 +52,15 @@ pub struct Version {
     pub level: Level,
     pub text: String,
     pub archived: bool,
+    /// The log-value version of a tracked habit: the mini version "Log
+    /// <tracker name>". Its text follows the tracker name, a check-in with it
+    /// needs a value, and it is archived while the habit has no tracker.
+    pub log_value: bool,
+}
+
+/// The text of the log-value version for a tracker named `name`.
+pub fn log_value_text(name: &str) -> String {
+    format!("Log {name}")
 }
 
 /// What a habit records alongside check-ins, such as "Weight" in "kg".
@@ -100,7 +109,8 @@ pub struct HabitEdit {
 }
 
 impl HabitEdit {
-    /// The form's starting point for editing `habit`: active versions only.
+    /// The form's starting point for editing `habit`: active versions only,
+    /// without the log-value version, which follows the tracker instead.
     pub fn from_habit(habit: &Habit) -> HabitEdit {
         HabitEdit {
             id: habit.id,
@@ -114,7 +124,7 @@ impl HabitEdit {
             versions: habit
                 .versions
                 .iter()
-                .filter(|v| !v.archived)
+                .filter(|v| !v.archived && !v.log_value)
                 .map(|v| VersionEdit {
                     id: Some(v.id),
                     level: v.level,
@@ -140,6 +150,24 @@ pub struct HabitUpdate {
     pub targets: Vec<Target>,
     pub edited: Vec<(VersionId, String)>,
     pub added: Vec<(Level, String)>,
+    /// What happens to the log-value version. Its new text, if any, comes
+    /// through `edited` like any other text change.
+    pub log_value: LogValueChange,
+}
+
+/// What an update does to the habit's log-value version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogValueChange {
+    /// Nothing besides a possible text change in `edited`.
+    Keep,
+    /// A tracker was added: store a new log-value mini version with this
+    /// text, listed first.
+    Add(String),
+    /// The tracker was removed: archive this version.
+    Archive(VersionId),
+    /// A tracker was added again: un-archive this version (its new text
+    /// comes through `edited`).
+    Restore(VersionId),
 }
 
 /// A validated habit ready to be stored, with its creation period fixed.
@@ -153,6 +181,8 @@ pub struct NewHabit {
     pub created: Period,
     pub tracker: Option<Tracker>,
     pub targets: Vec<Target>,
+    /// The text of the log-value version, stored first, when the habit has a tracker.
+    pub log_value: Option<String>,
     pub versions: Vec<(Level, String)>,
 }
 

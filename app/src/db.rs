@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use gummiband_core::{
-    ArchiveError, Cadence, CheckIn, Direction, Habit, HabitId, HabitUpdate, Level, NewHabit,
-    Period, Persistence, Status, StatusChange, StorageError, Target, Tracker, Version, VersionId,
+    ArchiveError, Cadence, CheckIn, Direction, Habit, HabitId, HabitUpdate, Level, LogValueChange,
+    NewHabit, Period, Persistence, Status, StatusChange, StorageError, Target, Tracker, Version,
+    VersionId,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
@@ -103,6 +104,35 @@ fn corrupt(what: &str, value: &str) -> StorageError {
     StorageError(format!("unreadable {what} in database: {value:?}"))
 }
 
+/// Store a new version of the habit with row id `habit`; mints its uuid.
+async fn insert_version(
+    conn: &mut sqlx::SqliteConnection,
+    habit: i64,
+    level: Level,
+    text: String,
+    log_value: bool,
+) -> Result<Version, StorageError> {
+    let uuid = new_uuid();
+    sqlx::query(
+        "INSERT INTO version (uuid, habit_id, level, text, log_value) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(uuid.to_string())
+    .bind(habit)
+    .bind(level.as_str())
+    .bind(&text)
+    .bind(log_value)
+    .execute(&mut *conn)
+    .await
+    .map_err(storage)?;
+    Ok(Version {
+        id: VersionId(uuid),
+        level,
+        text,
+        archived: false,
+        log_value,
+    })
+}
+
 /// Replace the whole ladder of a habit.
 async fn write_targets(
     conn: &mut sqlx::SqliteConnection,
@@ -157,7 +187,8 @@ impl SqlitePersistence {
             let key: String = row.get("created_period");
             let created = Period::from_key(cadence, &key).ok_or_else(|| corrupt("period", &key))?;
             let version_rows = sqlx::query(
-                "SELECT id, uuid, level, text, archived FROM version WHERE habit_id = ? ORDER BY id",
+                "SELECT id, uuid, level, text, archived, log_value FROM version \
+                 WHERE habit_id = ? ORDER BY log_value DESC, id",
             )
             .bind(id)
             .fetch_all(&self.pool)
@@ -171,6 +202,7 @@ impl SqlitePersistence {
                     level: Level::parse(&level).ok_or_else(|| corrupt("level", &level))?,
                     text: v.get("text"),
                     archived: v.get::<i64, _>("archived") != 0,
+                    log_value: v.get::<i64, _>("log_value") != 0,
                 });
             }
             let history_rows = sqlx::query(
@@ -252,22 +284,11 @@ impl Persistence for SqlitePersistence {
         .map_err(storage)?
         .last_insert_rowid();
         let mut versions = Vec::new();
-        for (level, text) in new.versions {
-            let uuid = new_uuid();
-            sqlx::query("INSERT INTO version (uuid, habit_id, level, text) VALUES (?, ?, ?, ?)")
-                .bind(uuid.to_string())
-                .bind(habit_row)
-                .bind(level.as_str())
-                .bind(&text)
-                .execute(&mut *tx)
-                .await
-                .map_err(storage)?;
-            versions.push(Version {
-                id: VersionId(uuid),
-                level,
-                text,
-                archived: false,
-            });
+        // The log-value version first, so it also comes first by row id.
+        let log = new.log_value.map(|text| (Level::Mini, text, true));
+        let own = new.versions.into_iter().map(|(l, t)| (l, t, false));
+        for (level, text, log_value) in log.into_iter().chain(own) {
+            versions.push(insert_version(&mut tx, habit_row, level, text, log_value).await?);
         }
         write_targets(&mut tx, habit_row, &new.targets).await?;
         sqlx::query(
@@ -393,15 +414,27 @@ impl Persistence for SqlitePersistence {
                 .await
                 .map_err(storage)?;
         }
-        for (level, text) in &update.added {
-            sqlx::query("INSERT INTO version (uuid, habit_id, level, text) VALUES (?, ?, ?, ?)")
-                .bind(new_uuid().to_string())
+        for (level, text) in update.added {
+            insert_version(&mut tx, row, level, text, false).await?;
+        }
+        match update.log_value {
+            LogValueChange::Keep => {}
+            LogValueChange::Add(text) => {
+                insert_version(&mut tx, row, Level::Mini, text, true).await?;
+            }
+            LogValueChange::Archive(id) | LogValueChange::Restore(id) => {
+                let archived = matches!(update.log_value, LogValueChange::Archive(_));
+                sqlx::query(
+                    "UPDATE version SET archived = ? WHERE uuid = ? AND habit_id = ? \
+                     AND log_value = 1",
+                )
+                .bind(archived)
+                .bind(id.0.to_string())
                 .bind(row)
-                .bind(level.as_str())
-                .bind(text)
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
+            }
         }
         tx.commit().await.map_err(storage)?;
         self.habit(update.id)
@@ -525,6 +558,36 @@ mod tests {
         assert!(insert(None).await.is_err(), "a uuid is required");
         assert!(insert(Some("a")).await.is_ok());
         assert!(insert(Some("a")).await.is_err(), "a uuid is unique");
+    }
+
+    /// The schema keeps the marker honest: one log-value version per habit,
+    /// and only at the mini level.
+    #[tokio::test]
+    async fn a_habit_has_at_most_one_log_value_version_and_it_is_a_mini() {
+        let pool = open_memory().await.unwrap();
+        sqlx::query(
+            "INSERT INTO habit (id, uuid, title, cadence, created_period) \
+             VALUES (1, 'h', 'x', 'daily', 'k')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let insert = |uuid: &'static str, level: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO version (uuid, habit_id, level, text, log_value) \
+                     VALUES (?, 1, ?, 'Log x', 1)",
+                )
+                .bind(uuid)
+                .bind(level)
+                .execute(&pool)
+                .await
+            }
+        };
+        assert!(insert("a", "plus").await.is_err(), "only a mini");
+        assert!(insert("b", "mini").await.is_ok());
+        assert!(insert("c", "mini").await.is_err(), "only one per habit");
     }
 
     /// The wizard spawns one task per Delete; two quick Deletes of the two

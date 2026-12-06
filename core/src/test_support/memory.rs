@@ -3,8 +3,8 @@ use std::sync::Mutex;
 use uuid::Uuid;
 
 use crate::{
-    ArchiveError, Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, Persistence,
-    Status, StatusChange, StorageError, Version, VersionId,
+    ArchiveError, Cadence, CheckIn, Habit, HabitId, HabitUpdate, Level, LogValueChange, NewHabit,
+    Period, Persistence, Status, StatusChange, StorageError, Version, VersionId,
 };
 
 /// A deterministic id in UUID v4 shape: `kind` 1 for habits, 2 for versions.
@@ -23,7 +23,29 @@ impl Persistence for MemoryPersistence {
     async fn insert_habit(&self, new: NewHabit) -> Result<Habit, StorageError> {
         let mut habits = self.habits.lock().unwrap();
         let id = HabitId(fake_uuid(1, habits.len() + 1));
-        let first_version = habits.iter().map(|h| h.versions.len()).sum::<usize>();
+        let mut next_version = habits.iter().map(|h| h.versions.len()).sum::<usize>();
+        let mut mint = || {
+            next_version += 1;
+            VersionId(fake_uuid(2, next_version))
+        };
+        // The log-value version comes first.
+        let log = new.log_value.map(|text| Version {
+            id: mint(),
+            level: Level::Mini,
+            text,
+            archived: false,
+            log_value: true,
+        });
+        let versions = log
+            .into_iter()
+            .chain(new.versions.into_iter().map(|(level, text)| Version {
+                id: mint(),
+                level,
+                text,
+                archived: false,
+                log_value: false,
+            }))
+            .collect();
         let habit = Habit {
             id,
             title: new.title,
@@ -38,17 +60,7 @@ impl Persistence for MemoryPersistence {
                 status: Status::Active,
                 from: new.created,
             }],
-            versions: new
-                .versions
-                .into_iter()
-                .enumerate()
-                .map(|(i, (level, text))| Version {
-                    id: VersionId(fake_uuid(2, first_version + i + 1)),
-                    level,
-                    text,
-                    archived: false,
-                })
-                .collect(),
+            versions,
         };
         habits.push(habit.clone());
         Ok(habit)
@@ -119,7 +131,31 @@ impl Persistence for MemoryPersistence {
                 level,
                 text,
                 archived: false,
+                log_value: false,
             });
+        }
+        match update.log_value {
+            LogValueChange::Keep => {}
+            LogValueChange::Add(text) => {
+                next_version += 1;
+                // Listed first, like the sqlx adapter's ordering.
+                habit.versions.insert(
+                    0,
+                    Version {
+                        id: VersionId(fake_uuid(2, next_version)),
+                        level: Level::Mini,
+                        text,
+                        archived: false,
+                        log_value: true,
+                    },
+                );
+            }
+            LogValueChange::Archive(id) | LogValueChange::Restore(id) => {
+                let archive = matches!(update.log_value, LogValueChange::Archive(_));
+                if let Some(v) = habit.versions.iter_mut().find(|v| v.id == id) {
+                    v.archived = archive;
+                }
+            }
         }
         Ok(habit.clone())
     }

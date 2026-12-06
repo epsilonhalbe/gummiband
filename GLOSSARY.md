@@ -10,15 +10,17 @@
 
 **Version**: A concrete way of doing a habit, belonging to exactly one level. A habit has at least one version per level. A version can be archived, after which it stays in history and can no longer be chosen. The last active version of a level cannot be archived.
 
+**Log-value version**: The mini version "Log <tracker name>" that a habit has while it has a tracker, listed first among its versions. Its text follows the tracker name; it cannot be edited or archived while the tracker exists, and removing the tracker archives it. On its own it fills the mini level. A check-in with it always has a value.
+
 **Level**: How far the user went in a period: mini, plus or elite. Each has a progress weight (5, 8, 13).
 
 **Mini / Plus / Elite**: The three levels, from the smallest acceptable effort to the most ambitious.
 
-**Check-in**: The record of one habit in one period: the level reached, the version done and, if the habit has a tracker, the tracked value. Logging again in the same period replaces it.
+**Check-in**: The record of one habit in one period: the level reached, the version done and, if the habit has a tracker, the tracked value (required with the log-value version, optional otherwise). Logging again in the same period replaces it.
 
 **Done**: A period with a check-in. **Missed**: a past, active period without one. **Pending**: the current period with no check-in yet.
 
-**Tracker**: An optional measurement attached to a habit: a name, a unit and optionally targets.
+**Tracker**: An optional measurement attached to a habit: a name, a unit and optionally targets. A tracked habit has a log-value version.
 
 **Target**: The value a tracker is compared against, with a direction: at least or at most, e.g. sleep at least 8 hours. Targets can change over time, e.g. first 100 kg, then 90, finally 80: each target applies from a given period until the next one starts, and a value is judged against the target in effect for its period. A new target never applies to earlier periods, at most one starts in any period, and only the latest one can be changed or removed. A target marks whether a value hit it and never decides the level.
 

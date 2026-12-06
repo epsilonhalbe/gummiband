@@ -150,12 +150,17 @@ fn habit_json(habit: &Habit, today: NaiveDate, done: &Done) -> Json {
         fields.push(("tracker", Json::Obj(tracker)));
     }
     let versions = habit.versions.iter().map(|v| {
-        Json::Obj(vec![
+        let mut version = vec![
             ("id", Json::str(v.id.0.to_string())),
             ("level", Json::str(v.level.as_str())),
             ("text", Json::str(&v.text)),
             ("archived", Json::Bool(v.archived)),
-        ])
+        ];
+        // Only the log-value version carries the marker.
+        if v.log_value {
+            version.push(("logValue", Json::Bool(true)));
+        }
+        Json::Obj(version)
     });
     fields.push(("versions", Json::Arr(versions.collect())));
     let history = habit.history.iter().map(|c| {
@@ -220,6 +225,7 @@ mod tests {
                 level: Level::Elite,
                 text: "x".into(),
                 archived: false,
+                log_value: false,
             }],
             history: vec![StatusChange {
                 status: Status::Active,
