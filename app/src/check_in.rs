@@ -188,12 +188,12 @@ pub fn CheckInPanel(
     rsx! {
         div { class: "mt-2 flex flex-col gap-2 rounded border border-base-300 p-2", id: "check-in-panel",
             div { class: "text-sm opacity-70", "{date}" }
-            div { class: "flex gap-2",
+            div { class: "grid grid-cols-3 gap-2",
                 for l in Level::ALL {
                     button {
                         key: "{l.as_str()}",
                         id: "level-{l.as_str()}",
-                        class: if level == Some(l) { "btn btn-sm btn-primary" } else { "btn btn-sm" },
+                        class: if level == Some(l) { "btn btn-sm btn-primary w-full" } else { "btn btn-sm w-full" },
                         onclick: {
                             let save = save.clone();
                             let habit = habit.clone();
@@ -214,6 +214,7 @@ pub fn CheckInPanel(
                                 }
                             }
                         },
+                        crate::marker::Marker { kind: crate::marker::MarkerKind::of_level(l), label: l.as_str(), decorative: true }
                         "{label(l)}"
                     }
                 }

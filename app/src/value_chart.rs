@@ -7,7 +7,7 @@ use chrono::NaiveDate;
 use dioxus::prelude::*;
 use gummiband_core::chart::{HIT_RADIUS, PX_PER_DAY, nearest};
 use gummiband_core::value_chart::{self, YScale};
-use gummiband_core::{HabitHistory, Level, PeriodState};
+use gummiband_core::{HabitHistory, PeriodState};
 
 use crate::labels::{target_text, value_text};
 use crate::marker::{Marker, MarkerKind};
@@ -34,9 +34,7 @@ fn x_of(x: i64) -> i64 {
 
 fn kind_of(state: PeriodState) -> MarkerKind {
     match state {
-        PeriodState::Done(Level::Mini) => MarkerKind::Mini,
-        PeriodState::Done(Level::Plus) => MarkerKind::Plus,
-        PeriodState::Done(Level::Elite) => MarkerKind::Elite,
+        PeriodState::Done(level) => MarkerKind::of_level(level),
         _ => MarkerKind::Missed,
     }
 }

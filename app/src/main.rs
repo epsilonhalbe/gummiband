@@ -3,7 +3,7 @@ use std::rc::Rc;
 use chrono::NaiveDate;
 use dioxus::prelude::*;
 use gummiband_core::{
-    Cadence, Cell, Habit, HabitWindow, Habits, Level, Period, PeriodState, Status, WINDOW_PAST,
+    Cadence, Cell, Habit, HabitWindow, Habits, Period, PeriodState, Status, WINDOW_PAST,
 };
 
 #[cfg(target_os = "android")]
@@ -293,7 +293,8 @@ fn HabitCard(
 #[component]
 fn CellView(cell: Cell, is_today: bool, on_select: EventHandler<Period>) -> Element {
     let (top, bottom) = labels::cell_labels(cell.period);
-    let (symbol, tone) = symbol(cell.state);
+    let kind = marker::MarkerKind::of_state(cell.state);
+    let tone = tone(cell.state);
     let ring = if is_today {
         "border-primary border-2"
     } else {
@@ -307,22 +308,19 @@ fn CellView(cell: Cell, is_today: bool, on_select: EventHandler<Period>) -> Elem
             "data-today": is_today.then_some("true"),
             span { class: "text-xs opacity-60", "{top}" }
             span { class: "whitespace-nowrap text-xs", "{bottom}" }
-            div { class: "mt-1 flex h-9 w-9 items-center justify-center rounded border {ring} {tone}",
-                "{symbol}"
+            div { class: "mt-1 flex h-9 w-9 items-center justify-center rounded border text-lg {ring} {tone}",
+                marker::Marker { kind, label: kind.name() }
             }
         }
     }
 }
 
-/// Cell symbol and text tone for a state.
-fn symbol(state: PeriodState) -> (&'static str, &'static str) {
+/// Text tone of a cell's marker.
+fn tone(state: PeriodState) -> &'static str {
     match state {
-        PeriodState::Done(Level::Mini) => ("\u{25B3}", "text-success"),
-        PeriodState::Done(Level::Plus) => ("\u{25B2}", "text-success"),
-        PeriodState::Done(Level::Elite) => ("\u{25C6}", "text-success"),
-        PeriodState::Missed => ("\u{2715}", "text-error"),
-        PeriodState::Pending => ("\u{25CB}", ""),
-        PeriodState::Future => ("\u{00B7}", "opacity-40"),
-        PeriodState::Gap => ("\u{2013}", "opacity-40"),
+        PeriodState::Done(_) => "text-success",
+        PeriodState::Missed => "text-error",
+        PeriodState::Pending => "",
+        PeriodState::Future | PeriodState::Gap => "opacity-40",
     }
 }
