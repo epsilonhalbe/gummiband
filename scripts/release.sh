@@ -35,6 +35,7 @@ KEY_ALIAS="$(get KEY_ALIAS)"
 
 # 1. Rust + generated Android project (dx's own output here is a debug APK
 #    and is ignored), 2. unsigned release APK from that project.
+"$root/scripts/android-res.sh" release
 (cd "$root/app" && "$dx" bundle --android --release --package-types apk)
 "$gradle_dir/gradlew" -p "$gradle_dir" --no-daemon :app:assembleRelease
 

@@ -148,6 +148,13 @@ and only then decrypts: the keystore goes into a private temp dir that is remove
 passwords exist only in `apksigner`'s environment (zipalign and `apksigner` are the last steps). dx's own signing (`[android.signing]`) is deliberately not used: dx 0.7.10 writes the
 passwords in plain text into the generated `build.gradle.kts`. Install with `mise run release:install` (adb: see below).
 
+The launcher icon is drawn in `app/android/icon/*.svg` (adaptive icon: foreground, background, and
+`icon.svg` as a preview). `mise run android:icons` renders them into `app/android/res/` (committed; needs
+`rsvg-convert` and `magick`). dx 0.7.10 always writes its own placeholder icon (`ic_launcher`) and ignores
+`[android] icon`, so ours is named `ic_gummiband`, the custom manifest points `android:icon` at it, and
+`scripts/android-res.sh` copies `app/android/res/` into dx's generated project before every `android:serve`,
+`android:build` and `release:build` (dx clears only `jniLibs/` there, not `res/`).
+
 Auto Backup is switched off (`android:allowBackup="false"` in the custom manifest) because the JSON
 export is the backup. dx cannot set `<application>` attributes, hence `[application] android_manifest`;
 keep that file in step with dx's generated manifest when upgrading dx. Changing the application id or

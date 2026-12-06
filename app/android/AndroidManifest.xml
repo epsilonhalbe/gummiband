@@ -7,7 +7,7 @@
          allowBackup="false": the JSON export is the backup (PRD section 9).
          Keeps the SQLite file and its WAL side files out of Auto Backup, so
          they are never restored half-way. -->
-    <application android:hasCode="true" android:icon="@mipmap/ic_launcher"
+    <application android:hasCode="true" android:icon="@mipmap/ic_gummiband"
         android:allowBackup="false"
         android:extractNativeLibs="true"
         android:allowNativeHeapPointerTagging="false"

@@ -67,13 +67,19 @@ run = "android emulator start gummiband"
 description = "Build and run the app on the running emulator/device"
 depends = ["css:build"]
 dir = "app"
-run = "\"$(mise where cargo:dioxus-cli)/bin/dx\" serve --android"
+run = [
+  "../scripts/android-res.sh debug",
+  "\"$(mise where cargo:dioxus-cli)/bin/dx\" serve --android",
+]
 
 [tasks."android:build"]
 description = "Build the app for Android without running it"
 depends = ["css:build"]
 dir = "app"
-run = "\"$(mise where cargo:dioxus-cli)/bin/dx\" build --android"
+run = [
+  "../scripts/android-res.sh debug",
+  "\"$(mise where cargo:dioxus-cli)/bin/dx\" build --android",
+]
 
 [tasks."android:adb"]
 description = "Run adb with any arguments, e.g. `mise run android:adb devices`"
@@ -82,6 +88,10 @@ run = "adb"
 [tasks."release:install"]
 description = "Install dist/gummiband-release.apk on the connected phone (replaces a build signed with the same key)"
 run = "adb install -r dist/gummiband-release.apk"
+
+[tasks."android:icons"]
+description = "Render app/android/icon/*.svg into app/android/res (launcher icon; needs rsvg-convert + magick)"
+run = "scripts/icons.sh"
 
 [tasks."android:doctor"]
 description = "Check the Android toolchain"
