@@ -41,7 +41,7 @@ This PRD consolidates the decisions made on the wayfinder map [gummiband v1: bui
 - I see my habits for one cadence at a time, each with the 15 periods around today.
 - I tap a period to record the level I reached, which version I did, and the value if the habit tracks one.
 - I can fix or clear a past period inside the window, but not periods before the habit existed or in the future.
-- I see my streak per habit and a warning when one more miss would reset it.
+- I see my streak per habit, a warning when one more miss would reset it, and that it broke when two misses in a row did.
 
 **Overview**
 - I see a progress chart for each active habit, with every missed period visible.
@@ -72,7 +72,7 @@ The glossary is the source. In short: a **habit** has a **cadence**, **versions*
 
 ### Check-ins
 - One check-in per habit per period. Logging again replaces it; clearing it turns the period back into missed (or pending, if current).
-- A check-in has a level and a version of that level. If the habit has a tracker it may also have a value. **A value can only be recorded as part of a check-in.** A check-in with the **log-value version** must have a value (see Tracker and targets); with any other version the value stays optional.
+- A check-in has a level and a version of that level. If the habit has a tracker it may also have a value. **A value can only be recorded as part of a check-in.** A check-in with the **log-value version** must have a value (see Tracker and targets). The app records a value **only** with the log-value version: the value field lives in its row of the check-in, and moving a check-in to another version drops the value. (The facade still accepts a value with any version, so values stored before this rule stay valid.)
 - New check-ins and backfill can pick only active versions.
 - **Backfill** (set, change or clear) works on any done, missed or pending period inside the window. Future periods and gaps are rejected.
 
@@ -82,6 +82,7 @@ The glossary is the source. In short: a **habit** has a **cadence**, **versions*
 - Gaps are skipped, so a miss before a pause and a miss after reactivation count as consecutive.
 - A pending current period does not count either way.
 - After one tolerated miss the streak is **at risk** until the next done period.
+- When two consecutive misses reset a running streak (one with at least one done period) the streak is **broken** until the next done period; further misses and gaps keep it broken. A habit that has missed every period since it started never had a streak and is not broken.
 
 ### Habit lifecycle
 - A habit starts in the period it is created in. Earlier periods are gaps and cannot be backfilled.
@@ -114,28 +115,34 @@ The glossary is the source. In short: a **habit** has a **cadence**, **versions*
 
 ## 4. Screens and behaviour
 
-The app has two screens behind a bottom navigation: **Habits** and **Overview**. The look was settled with HTML prototypes (`prototype/ux` and `prototype/charts` branches); the behaviour below is what to build, the prototype markup and styling are not production code.
+The app has two screens behind a bottom navigation: **Habits** and **Overview**. The look was settled with HTML prototypes (`prototype/ux`, `prototype/charts` and `prototype/habit-card-redesign` branches); the behaviour below is what to build, the prototype markup and styling are not production code.
+
+**Palette.** One hue, cerulean (50 `#e8f4f9`, 100 `#d0e8f2`, 200 `#a3cfe3`, 400 `#4a9cc0`, 600 `#1f6f94`, 700 `#185873`, 900 `#0c2e3d`), as a custom daisyUI theme with primary at cerulean 600, ink `#13222a` on a `#f5f9fb` ground. Wherever a level is drawn it is shaded the same way: mini cerulean 400, plus 600, elite 900. **Missed is the one deliberate exception**, an off-palette red-orange `#e0592a` so it sticks out: the strip ✕ and its tinted box, the chart's missed lane, the value chart's baseline crosses and the "N missed" count. The ✓ and ✕ action icons are inline SVG like the cell symbols.
 
 ### 4.1 Habits screen
 - **Tabs** switch between daily, weekly and monthly. A floating **+** creates a habit.
-- One **card per active habit** of the selected cadence: title, streak badge (amber with "at risk" after one tolerated miss) and an Edit button. Habits are rows.
+- One **card per active habit** of the selected cadence: title, streak badge and an Edit button. Habits are rows.
+- **The card shows the streak's health.** At risk: the card is amber (`#ffe6a8`, border `#efc66b`) and the badge reads "🔥 N at risk" in amber. Broken: the card is red-orange (`#f9d3c3`, border `#f0b49c`) and the badge is a solid `#e0592a` "🔥 0" in white. Otherwise the card is white with a cerulean badge. The strip and the check-in panel are white boxes on the card whose border takes the tint, so their content stays readable.
+- **Achieved and Abandon** sit in a quiet row at the foot of each card: white buttons, "✓ Achieved" and "✕ Abandon" (only that ✕ in `#e0592a`). Each opens a centred modal over a dimmed page, "Mark <title> achieved?" or "Abandon <title>?", saying "Today no longer accepts check-ins. You can reactivate it later from Ended habits.", with Cancel and a filled Achieved (primary) or Abandon (`#e0592a`). The backdrop, Esc and Android Back cancel.
 - Each card has a **horizontally scrollable strip of the 15 periods**, centred on the current one, with the period's day letter and number (or week or month label) above each cell.
 - **Cell symbols:** △ mini, ▲ plus, ◆ elite, ✕ missed, ○ pending, · future, – gap. They are drawn as inline SVG from one shape table (`app/src/marker.rs`), not as font glyphs, so the strip, the check-in chips and the Overview charts show the same shape at the same size and baseline; each carries its name (mini, plus, elite, missed, pending, future, gap) as accessible label.
 - **Ended habits** (achieved or abandoned) sit in a collapsible "Ended habits" list per cadence with a Reactivate action, kept out of the tracking view.
 - There is **no overall "showed up" row**; the per-habit strips make it redundant.
 
 **Check-in (tap a cell).** The check-in expands inline under the card and **saves on every tap**:
-1. Level chips: mini, plus, elite, each with its symbol.
-2. Version chips for that level (active versions; an archived version stays visible only if it is already selected). For a tracked habit the mini chips start with "Log <tracker name>". Picking it without a value saves nothing yet: it is selected, the value stepper shows with "Enter your <tracker name> to check in.", and the first value saves the check-in. Tapping the Mini level chip picks it when a value is already entered, otherwise the user's own first mini (or waits for the value when it is the only mini).
-3. If the habit has a tracker: a value stepper (− and + in steps of 0.5, plus a number input; − and + are disabled while the field is empty, so a tap never records a made-up value) showing the **target in effect for the period being edited** and a "target hit" marker. Backfilling an old week shows the old target.
-4. Clear and Done.
+1. Level chips in one row: mini, plus, elite, each with its symbol, and a narrow fourth cell, a ✕ that clears the check-in (disabled while no level is picked). **The chips toggle:** tapping the saved level again clears the check-in, like the ✕; tapping a level that is only open (such as the log-value version waiting for its value) closes it.
+2. The picked level's versions as one bordered list, one row each (active versions; an archived version stays visible, disabled, only if it is already selected). The picked row is cerulean 50 with a ✓. For a tracked habit the mini list starts with "Log <tracker name>", tagged "tracker". Picking it without a value saves nothing yet: it is selected and its row shows the value stepper and "Enter your <tracker name> to check in.", and the first value saves the check-in. Tapping the Mini level chip picks it when a value is already entered, otherwise the user's own first mini (or waits for the value when it is the only mini).
+3. The value stepper (− and + in steps of 0.5, plus a number input with the unit; − and + are disabled while the field is empty, so a tap never records a made-up value) lives **only inside the log-value row**, while it is picked. Below the list, a tracked habit shows the **target in effect for the period being edited** and a "target hit" marker. Backfilling an old week shows the old target.
+4. Done, once a level is picked. With none picked, tapping the day again closes the panel.
+
+**While the panel is open the card holds still.** Its tint, its badge and the strip's day boxes keep the state from when the panel opened, and catch up when it closes (Done, or tapping the day again), so the card does not flicker through each pick. A clear is the exception: the strip, the badge and the tint go straight back to the unchecked state (amber, say). The streak rule itself does not change.
 
 Tapping a future period or a gap rejects with a short message. Backfill is the same flow on any past period in the window.
 
 ### 4.2 Habit form (3-step wizard)
 1. **Basics:** title, why, what, if not.
 2. **Cadence and tracker:** cadence (locked on existing habits), an optional tracker with name, unit (locked once values exist) and targets.
-3. **Versions:** mini, plus and elite lists with add and Delete (which archives). While the tracker is switched on, the mini list starts with a read-only "Log <tracker name>" row (following the name typed in step 2, no Delete), which on its own satisfies the mini level. Existing habits also get **Mark achieved** and **Abandon** here, with a note that they take effect immediately: today no longer accepts check-ins.
+3. **Versions:** mini, plus and elite lists with add and Delete (which archives). While the tracker is switched on, the mini list starts with a read-only "Log <tracker name>" row (following the name typed in step 2, no Delete), which on its own satisfies the mini level. Marking a habit achieved or abandoning it is no longer here but on the habit card (section 4.1).
 
 **Targets in step 2.** A new tracker offers a first target (direction and value). For a tracker that already has targets the step shows the target in effect (e.g. "≤ 80 kg since W40"), a **Set a new target…** button that opens direction and value fields, a **Remove** for the latest step only, and a **History (n)** row that expands the earlier steps read-only, marked locked.
 
@@ -148,12 +155,13 @@ Tapping a future period or a gap rejects with a short message. Backfill is the s
 
 **Progress chart (per habit).** A **point plot with no connecting lines**:
 - A done period is a marker at its level: △ mini (5), ▲ plus (8), ◆ elite (13). The y-axis labels are those symbols.
-- A **missed period is a red ✕** in its own lane below mini, so missed days are always visible. The card header shows the streak and "N missed" for the visible range.
+- **Points are coloured by level, not by habit**: the level shades on the dots and the y-axis symbols, the habit title in ink. (Superseded one Okabe-Ito colour per habit.)
+- A **missed period is the red-orange ✕** in its own lane below mini, so missed days are always visible. The card header shows the streak and "N missed" for the visible range.
 - Weekly and monthly points sit at the **start of their period** on the shared daily axis.
 
 **Scale.** A fixed **10 px per day**: 30 days fits the screen, 90 days and All scroll horizontally. The y-axis stays pinned, every chart and the date axis scroll together, and the view opens on today.
 
-**Tracked-value chart.** A **line chart** per tracked habit, broken at missed periods (a ✕ on the baseline), with points drawn as the level symbols. The target is drawn as a **stepped line** that follows the ladder, and a ring marks values that hit the target in effect for their period.
+**Tracked-value chart.** A **line chart** per tracked habit in cerulean 600, broken at missed periods (a red-orange ✕ on the baseline), with points drawn as the level symbols in their shades. The target is drawn as a dashed cerulean 900 **stepped line** that follows the ladder, and a ring marks values that hit the target in effect for their period.
 
 **Readout.** Tapping a point or a ✕ shows its date, level, version, value and the target in effect. There is no zoom or pan.
 
@@ -287,5 +295,7 @@ Nothing below blocks the spec, but each must be verified early in the build, bef
 | [#10 Chart look and interaction](https://github.com/epsilonhalbe/gummiband/issues/10) | Overview with a floating header, point plot with ✕ for missed, 10 px per day with scrolling, stepped target on value charts. Prototype: branch `prototype/charts` (`83a0dd3`; three variants at `dbf93a7`). |
 | [#11 Habit form: setting a target over time](https://github.com/epsilonhalbe/gummiband/issues/11) | Dated target ladder, rules for creating, editing and showing steps. |
 | [#65 Tracked habits: one mini version is always "log the value"](https://github.com/epsilonhalbe/gummiband/issues/65) | The protected log-value mini version: a real, marked version row (`version.log_value`, export `logValue`), listed first, required value in a check-in. |
+
+| Habit-card redesign (no ticket yet) | One cerulean hue with a red-orange missed; levels shaded alike everywhere; Overview coloured by level; cards tinted at risk and broken, held still while a check-in is open; toggling level chips, versions as one list with the value in the log-value row; Achieved and Abandon on the card with a modal confirm. Prototype: branch `prototype/habit-card-redesign` (`c53f5ff`). |
 
 The prototype and research branches are throwaway primary sources and are never merged.

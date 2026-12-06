@@ -10,13 +10,13 @@
 
 **Version**: A concrete way of doing a habit, belonging to exactly one level. A habit has at least one version per level. A version can be archived, after which it stays in history and can no longer be chosen. The last active version of a level cannot be archived.
 
-**Log-value version**: The mini version "Log <tracker name>" that a habit has while it has a tracker, listed first among its versions. Its text follows the tracker name; it cannot be edited or archived while the tracker exists, and removing the tracker archives it. On its own it fills the mini level. A check-in with it always has a value.
+**Log-value version**: The mini version "Log <tracker name>" that a habit has while it has a tracker, listed first among its versions. Its text follows the tracker name; it cannot be edited or archived while the tracker exists, and removing the tracker archives it. On its own it fills the mini level. A check-in with it always has a value, and it is the only version the app records a value with.
 
 **Level**: How far the user went in a period: mini, plus or elite. Each has a progress weight (5, 8, 13).
 
 **Mini / Plus / Elite**: The three levels, from the smallest acceptable effort to the most ambitious.
 
-**Check-in**: The record of one habit in one period: the level reached, the version done and, if the habit has a tracker, the tracked value (required with the log-value version, optional otherwise). Logging again in the same period replaces it.
+**Check-in**: The record of one habit in one period: the level reached, the version done and, if the habit has a tracker, the tracked value (required with the log-value version and recorded only with it). Logging again in the same period replaces it.
 
 **Done**: A period with a check-in. **Missed**: a past, active period without one. **Pending**: the current period with no check-in yet.
 
@@ -27,6 +27,8 @@
 **Streak**: The number of done periods since the last reset. A single missed period is tolerated; two consecutive missed periods reset it to zero. Inactive gaps are skipped, so misses either side of a gap count as consecutive.
 
 **At risk**: A streak that has absorbed one tolerated miss, so one more miss resets it. It clears at the next done period.
+
+**Broken**: A streak that two consecutive misses reset while it was running. It stays broken through further misses and clears at the next done period. A habit that never had a done period has no streak to break.
 
 **Active / Achieved / Abandoned**: The status of a habit. Achieved and abandoned habits leave the tracking view but stay in history and export. Both can be reactivated. A change of status takes effect immediately, from the current period on: an ended habit takes no check-ins in the current period, and a reactivated one takes them again at once. A habit is never deleted.
 
