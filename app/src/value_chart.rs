@@ -156,11 +156,12 @@ pub fn ValueCard(
                     }
                 }
                 div {
-                    // Grows to the card's edge so the value lines run the full width.
-                    class: "relative shrink-0 grow",
+                    // Grows to just short of the card's edge so the value lines run the full width.
+                    class: "relative shrink-0 grow mr-3",
                     style: "min-width: {plot_w}px; height: {PLOT_H}px; color: {LINE_COLOR};",
                     svg {
-                        class: "absolute inset-0",
+                        // Overflow: a target label near today may reach into the padding.
+                        class: "absolute inset-0 overflow-visible",
                         width: "100%",
                         height: "{PLOT_H}",
                         for x in tick_xs.iter() {
