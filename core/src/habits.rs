@@ -222,11 +222,29 @@ pub struct Cell {
     pub hit: Option<bool>,
 }
 
-/// One habit with its 15 cells.
+/// One habit with its 15 cells and its streak over the whole history.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HabitWindow {
     pub habit: Habit,
     pub cells: Vec<Cell>,
+    /// The same streak [`Habits::streak`] gives, read in the same pass.
+    pub streak: Streak,
+}
+
+/// Check-ins by habit and period, so each lookup is constant time.
+fn by_period(check_ins: &[CheckIn]) -> HashMap<(HabitId, Period), &CheckIn> {
+    check_ins.iter().map(|c| ((c.habit, c.period), c)).collect()
+}
+
+/// The streak of `habit` as of `today`: the same reading of done and missed
+/// as the chart and the export.
+fn streak_of(
+    habit: &Habit,
+    today: NaiveDate,
+    done: &HashMap<(HabitId, Period), &CheckIn>,
+) -> Streak {
+    let points = history::points(habit, today, |p| done.get(&(habit.id, p)).copied());
+    streak(points.iter().map(|p| p.state))
 }
 
 /// The only thing the UI calls. `today` is always passed in.
@@ -526,7 +544,8 @@ impl<P: Persistence> Habits<P> {
             .collect())
     }
 
-    /// Every active habit of `cadence` with the 15-period rolling window around `today`.
+    /// Every active habit of `cadence` with the 15-period rolling window
+    /// around `today` and its streak. Two store calls, however many habits.
     pub async fn window(
         &self,
         cadence: Cadence,
@@ -535,6 +554,7 @@ impl<P: Persistence> Habits<P> {
         let current = Period::containing(cadence, today);
         let periods = Period::window(cadence, today);
         let check_ins = self.store.check_ins(cadence).await?;
+        let by_period = by_period(&check_ins);
         Ok(self
             .store
             .habits(cadence)
@@ -545,9 +565,7 @@ impl<P: Persistence> Habits<P> {
                 let cells = periods
                     .iter()
                     .map(|&period| {
-                        let done = check_ins
-                            .iter()
-                            .find(|c| c.habit == habit.id && c.period == period);
+                        let done = by_period.get(&(habit.id, period)).copied();
                         let state = habit.state_with(period, current, done.map(|c| c.level));
                         Cell {
                             period,
@@ -566,7 +584,12 @@ impl<P: Persistence> Habits<P> {
                         }
                     })
                     .collect();
-                HabitWindow { habit, cells }
+                let streak = streak_of(&habit, today, &by_period);
+                HabitWindow {
+                    habit,
+                    cells,
+                    streak,
+                }
             })
             .collect())
     }
@@ -589,8 +612,7 @@ impl<P: Persistence> Habits<P> {
         for cadence in [Cadence::Daily, Cadence::Weekly, Cadence::Monthly] {
             check_ins.extend(self.store.check_ins(cadence).await?);
         }
-        let done: HashMap<(HabitId, Period), &CheckIn> =
-            check_ins.iter().map(|c| ((c.habit, c.period), c)).collect();
+        let done = by_period(&check_ins);
         Ok(habits
             .into_iter()
             .filter(|h| !h.status().is_ended())
@@ -602,6 +624,7 @@ impl<P: Persistence> Habits<P> {
     }
 
     /// The current streak of `habit` as of `today`, over its whole history.
+    /// [`Habits::window`] gives every habit's streak at once.
     pub async fn streak(&self, habit: HabitId, today: NaiveDate) -> Result<Streak, Error> {
         let habit = self
             .store
@@ -609,13 +632,7 @@ impl<P: Persistence> Habits<P> {
             .await?
             .ok_or(CheckInError::UnknownHabit)?;
         let check_ins = self.store.check_ins(habit.cadence).await?;
-        // The same reading of done and missed as the chart and the export.
-        let points = history::points(&habit, today, |p| {
-            check_ins
-                .iter()
-                .find(|c| c.habit == habit.id && c.period == p)
-        });
-        Ok(streak(points.iter().map(|p| p.state)))
+        Ok(streak_of(&habit, today, &by_period(&check_ins)))
     }
 
     /// Whether any check-in of `habit` carries a value, which locks the unit.
