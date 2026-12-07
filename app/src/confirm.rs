@@ -8,6 +8,8 @@
 use dioxus::prelude::*;
 use gummiband_core::Status;
 
+use crate::i18n::{Lang, t, use_lang};
+
 /// How a habit can end from its card.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum End {
@@ -24,27 +26,26 @@ impl End {
     }
 
     /// The modal's question.
-    fn question(self, title: &str) -> String {
+    fn question(self, lang: Lang, title: &str) -> String {
         match self {
-            End::Achieved => format!("Mark {title} achieved?"),
-            End::Abandoned => format!("Abandon {title}?"),
+            End::Achieved => t!(lang, "end-achieved-question", title = title),
+            End::Abandoned => t!(lang, "end-abandon-question", title = title),
         }
     }
 
     /// The confirming button: its label and look. Abandon is filled with the
     /// missed red-orange, as giving up is the one to think twice about;
-    /// Achieved is the plain primary.
-    fn action(self) -> (&'static str, &'static str) {
+    /// Achieved is the plain primary. The label is the card button's.
+    fn action(self, lang: Lang) -> (String, &'static str) {
         match self {
-            End::Achieved => ("Achieved", "btn-primary"),
-            End::Abandoned => ("Abandon", "border-missed bg-missed text-white"),
+            End::Achieved => (t!(lang, "end-achieved"), "btn-primary"),
+            End::Abandoned => (
+                t!(lang, "end-abandon"),
+                "border-missed bg-missed text-white",
+            ),
         }
     }
 }
-
-/// What ending does, the same for both.
-const CONSEQUENCE: &str =
-    "Today no longer accepts check-ins. You can reactivate it later from Ended habits.";
 
 #[component]
 pub fn ConfirmEnd(
@@ -53,7 +54,8 @@ pub fn ConfirmEnd(
     on_cancel: EventHandler<()>,
     on_confirm: EventHandler<()>,
 ) -> Element {
-    let (action, look) = end.action();
+    let lang = use_lang();
+    let (action, look) = end.action(lang);
     rsx! {
         div {
             // `!`: daisyUI's own grey dim otherwise wins.
@@ -69,8 +71,9 @@ pub fn ConfirmEnd(
                 }
             },
             div { class: "modal-box flex w-full max-w-[360px] flex-col gap-2.5 rounded-2xl p-5",
-                h3 { id: "confirm-title", class: "text-[17px] font-bold", "{end.question(&title)}" }
-                p { id: "confirm-body", class: "text-sm text-muted", "{CONSEQUENCE}" }
+                h3 { id: "confirm-title", class: "text-[17px] font-bold", {end.question(lang, &title)} }
+                // What ending does, the same for both.
+                p { id: "confirm-body", class: "text-sm text-muted", {t!(lang, "end-consequence")} }
                 div { class: "mt-2 flex justify-end gap-2",
                     button {
                         class: "btn",
@@ -81,7 +84,7 @@ pub fn ConfirmEnd(
                             let _ = e.set_focus(true).await;
                         },
                         onclick: move |_| on_cancel.call(()),
-                        "Cancel"
+                        {t!(lang, "end-cancel")}
                     }
                     button {
                         class: "btn {look}",
@@ -102,8 +105,15 @@ mod tests {
 
     #[test]
     fn each_end_asks_its_own_question() {
-        assert_eq!(End::Abandoned.question("Read"), "Abandon Read?");
-        assert_eq!(End::Achieved.question("Read"), "Mark Read achieved?");
+        assert_eq!(End::Abandoned.question(Lang::En, "Read"), "Abandon Read?");
+        assert_eq!(
+            End::Achieved.question(Lang::En, "Read"),
+            "Mark Read achieved?"
+        );
+        assert_eq!(
+            End::Abandoned.question(Lang::De, "Lesen"),
+            "„Lesen“ aufgeben?"
+        );
     }
 
     #[test]
@@ -114,8 +124,11 @@ mod tests {
 
     #[test]
     fn abandon_confirms_in_the_missed_colour() {
-        assert_eq!(End::Abandoned.action().0, "Abandon");
-        assert!(End::Abandoned.action().1.contains("bg-missed"));
-        assert_eq!(End::Achieved.action(), ("Achieved", "btn-primary"));
+        assert_eq!(End::Abandoned.action(Lang::En).0, "Abandon");
+        assert!(End::Abandoned.action(Lang::En).1.contains("bg-missed"));
+        assert_eq!(
+            End::Achieved.action(Lang::En),
+            ("Achieved".to_string(), "btn-primary")
+        );
     }
 }

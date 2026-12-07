@@ -4,6 +4,7 @@
 use dioxus::prelude::*;
 
 use crate::export::{PlatformExporter, share_export};
+use crate::i18n::{t, use_lang};
 use crate::progress::ProgressChart;
 use crate::readout::provide_selection;
 use crate::{Store, today};
@@ -13,6 +14,7 @@ const PREVIEW_LINES: usize = 6;
 
 #[component]
 pub fn OverviewScreen(store: Store) -> Element {
+    let lang = use_lang();
     let mut outcome = use_signal(|| None::<Result<Shared, String>>);
     // The tap readout's selection, shared by every chart on this screen.
     provide_selection();
@@ -25,22 +27,23 @@ pub fn OverviewScreen(store: Store) -> Element {
                 onclick: move |_| {
                     let habits = store.0.clone();
                     spawn(async move {
-                        let shared = share_export(&habits, &PlatformExporter::default(), today())
+                        let shared = share_export(&habits, &PlatformExporter::default(), today(), lang)
                             .await
                             .map(|json| Shared {
                                 bytes: json.len(),
                                 preview: preview(&json),
-                            });
+                            })
+                            .map_err(|e| e.text(lang));
                         outcome.set(Some(shared));
                     });
                 },
-                "Export JSON"
+                {t!(lang, "export-button")}
             }
             match outcome() {
                 None => rsx! {},
                 Some(Ok(shared)) => rsx! {
                     div { id: "export-result", class: "mt-2 text-sm opacity-70",
-                        p { "Shared {shared.bytes} bytes of JSON. It starts:" }
+                        p { {t!(lang, "export-shared", bytes = shared.bytes)} }
                         pre { class: "overflow-x-auto text-xs", "{shared.preview}" }
                     }
                 },

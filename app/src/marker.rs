@@ -15,6 +15,8 @@ use dioxus::prelude::*;
 use gummiband_core::chart::Lane;
 use gummiband_core::{Level, PeriodState};
 
+use crate::i18n::{Lang, k, tr};
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum MarkerKind {
     /// Hollow triangle.
@@ -123,7 +125,22 @@ impl MarkerKind {
         }
     }
 
-    /// What a screen reader says for this symbol.
+    /// What a screen reader says for this symbol, in the user's language.
+    pub fn label(self, lang: Lang) -> String {
+        let key = match self {
+            MarkerKind::Mini => k!("marker-mini"),
+            MarkerKind::Plus => k!("marker-plus"),
+            MarkerKind::Elite => k!("marker-elite"),
+            MarkerKind::Missed => k!("marker-missed"),
+            MarkerKind::Pending => k!("marker-pending"),
+            MarkerKind::Future => k!("marker-future"),
+            MarkerKind::Gap => k!("marker-gap"),
+        };
+        tr(lang, key, None)
+    }
+
+    /// A stable English id for this symbol, for element keys. Equal to the
+    /// level's id for the three levels.
     pub fn name(self) -> &'static str {
         match self {
             MarkerKind::Mini => "mini",
@@ -214,6 +231,14 @@ mod tests {
     fn every_shape_has_a_path_and_a_distinct_accessible_name() {
         let names: HashSet<_> = MarkerKind::ALL.into_iter().map(MarkerKind::name).collect();
         assert_eq!(names.len(), MarkerKind::ALL.len());
+        for lang in Lang::ALL {
+            let labels: HashSet<_> = MarkerKind::ALL.into_iter().map(|m| m.label(lang)).collect();
+            assert_eq!(labels.len(), MarkerKind::ALL.len(), "{lang:?}");
+        }
+        // English says what the id says.
+        for kind in MarkerKind::ALL {
+            assert_eq!(kind.label(Lang::En), kind.name());
+        }
         for kind in MarkerKind::ALL {
             assert!(!kind.name().is_empty(), "{kind:?}");
             assert!(kind.path().starts_with('M'), "{kind:?}");

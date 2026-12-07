@@ -73,6 +73,23 @@ If you start the app by hand while `dx serve` is running, it can panic with
 Gotcha: an old `dx` (for example 0.6.x from `cargo install`) in `~/.cargo/bin` can shadow the mise
 one. The `android:*` tasks call the mise-installed binary explicitly to avoid that.
 
+## Languages
+
+The UI is English, German and Brazilian Portuguese and follows the device language (`de-*` German,
+`pt-*` Brazilian Portuguese, anything else English). The texts are Fluent files in `app/locales/`;
+code looks them up with `t!(lang, "key")` from `app/src/i18n.rs`. To add a language:
+
+1. Copy `app/locales/en.ftl` to `app/locales/<tag>.ftl` (e.g. `fr.ftl`) and translate every message.
+   Keep the keys and the `{ $variables }`; select expressions may differ per language.
+2. In `app/src/i18n.rs`, add a `Lang` variant with its tag, its `.ftl` file, its decimal separator
+   and the device tags that map to it (`Lang::from_tag`).
+3. In `app/src/labels.rs`, add its weekday letters, short weekdays and month names, and a test for
+   its dates.
+4. Exclude the file from the spell checker in `.typos.toml`.
+
+`mise run check` fails until every key and variable is present in every language. To see a language
+on the emulator, switch the device language (Settings > System > Languages) and restart the app.
+
 ## Tasks
 
 - `mise run test`: `cargo test --workspace`

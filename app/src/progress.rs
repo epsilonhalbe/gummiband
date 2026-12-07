@@ -12,7 +12,10 @@ use dioxus::prelude::*;
 use gummiband_core::HabitHistory;
 use gummiband_core::chart::{self, HIT_RADIUS, Lane, PLOT_H, PX_PER_DAY, Range, lane_y};
 
+use crate::i18n::{Lang, t, use_lang};
+use crate::labels::day_month;
 use crate::marker::{Marker, MarkerKind};
+use crate::messages::range_label;
 use crate::readout::{ReadoutView, select, use_selection};
 use crate::streak::StreakView;
 use crate::value_chart::ValueCard;
@@ -26,12 +29,19 @@ const AXIS_W: i64 = 40;
 const RING_COLOR: &str = "var(--color-primary)";
 const SCROLL_ID: &str = "progress-scroll";
 
-fn lane_name(lane: Lane) -> &'static str {
+/// A lane's stable id, for keys.
+fn lane_id(lane: Lane) -> &'static str {
     MarkerKind::of_lane(lane).name()
+}
+
+/// A lane's name as a screen reader says it.
+fn lane_name(lang: Lang, lane: Lane) -> String {
+    MarkerKind::of_lane(lane).label(lang)
 }
 
 #[component]
 pub fn ProgressChart(store: Store) -> Element {
+    let lang = use_lang();
     let mut range = use_signal(|| Range::Days30);
     let mut selection = use_selection();
     let history = use_resource(move || {
@@ -49,10 +59,10 @@ pub fn ProgressChart(store: Store) -> Element {
     let body = match &*history.read() {
         None => rsx! { span { class: "loading loading-spinner" } },
         Some(Err(e)) => rsx! {
-            div { class: "alert alert-error", "{e}" }
+            div { class: "alert alert-error", {crate::messages::error_text(lang, e)} }
         },
         Some(Ok(all)) if all.is_empty() => rsx! {
-            p { class: "p-2 text-sm opacity-70", "No active habits yet." }
+            p { class: "p-2 text-sm opacity-70", {t!(lang, "progress-empty")} }
         },
         Some(Ok(all)) => {
             let earliest = all
@@ -81,7 +91,7 @@ pub fn ProgressChart(store: Store) -> Element {
                                             // The tapped point may leave the range.
                                             selection.set(None);
                                         },
-                                        "{r.label()}"
+                                        {range_label(lang, r)}
                                     }
                                 }
                             }
@@ -106,7 +116,7 @@ pub fn ProgressChart(store: Store) -> Element {
                                         key: "{t.date}",
                                         class: "absolute -translate-x-1/2 whitespace-nowrap",
                                         style: "left: {t.x * PX_PER_DAY + PX_PER_DAY / 2}px;",
-                                        "{t.date.format(\"%-d %b\")}"
+                                        {day_month(lang, t.date)}
                                     }
                                 }
                             }
@@ -153,6 +163,7 @@ fn HabitCard(
     days: i64,
     tick_xs: Vec<i64>,
 ) -> Element {
+    let lang = use_lang();
     let dots = chart::dots(&history.points, start);
     let missed = chart::missed(&dots);
     let title = history.habit.title.clone();
@@ -178,7 +189,7 @@ fn HabitCard(
                 b { class: "truncate text-sm", "{title}" }
                 span { class: "flex items-center gap-2 whitespace-nowrap",
                     if missed > 0 {
-                        span { class: "text-xs text-missed", "{missed} missed" }
+                        span { class: "text-xs text-missed", {t!(lang, "progress-missed", count = missed)} }
                     }
                     StreakView { streak: history.streak }
                 }
@@ -189,9 +200,9 @@ fn HabitCard(
                     style: "width: {AXIS_W}px; height: {PLOT_H}px; font-size: 12px;",
                     for lane in [Lane::Elite, Lane::Plus, Lane::Mini, Lane::Missed] {
                         Marker {
-                            key: "{lane_name(lane)}",
+                            key: "{lane_id(lane)}",
                             kind: MarkerKind::of_lane(lane),
-                            label: format!("{} lane", lane_name(lane)),
+                            label: t!(lang, "progress-lane", lane = lane_name(lang, lane)),
                             class: "absolute",
                             style: format!(
                                 "right: 6px; top: {}px; color: {}; margin-top: -0.5em;",
@@ -213,7 +224,7 @@ fn HabitCard(
                     }
                     for lane in [Lane::Elite, Lane::Plus, Lane::Mini, Lane::Missed] {
                         div {
-                            key: "{lane_name(lane)}",
+                            key: "{lane_id(lane)}",
                             class: "absolute left-0 right-0 border-t border-base-300 opacity-60",
                             style: "top: {lane_y(lane)}px;",
                         }
@@ -230,7 +241,7 @@ fn HabitCard(
                         Marker {
                             key: "{i}",
                             kind: MarkerKind::of_lane(dot.lane),
-                            label: format!("{title} {} on day {}", lane_name(dot.lane), dot.x + 1),
+                            label: t!(lang, "progress-point", title = title.as_str(), lane = lane_name(lang, dot.lane), day = dot.x + 1),
                             class: "absolute",
                             style: format!(
                                 "left: {}px; top: {}px; margin: -0.5em 0 0 -0.5em; color: {};",

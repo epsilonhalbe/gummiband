@@ -9,7 +9,10 @@ use gummiband_core::{
     log_value_text, target_in_effect,
 };
 
+use crate::check_in::version_text;
+use crate::i18n::{Lang, t, use_lang};
 use crate::labels::{target_since, target_text};
+use crate::messages::{cadence_name, error_text, form_error, level_name};
 use crate::{Store, today};
 
 const STEPS: [Step; 3] = [Step::Basics, Step::Cadence, Step::Versions];
@@ -22,11 +25,11 @@ fn step_number(step: Step) -> usize {
     }
 }
 
-fn step_label(step: Step) -> &'static str {
+fn step_label(lang: Lang, step: Step) -> String {
     match step {
-        Step::Basics => "Basics",
-        Step::Cadence => "Cadence",
-        Step::Versions => "Versions",
+        Step::Basics => t!(lang, "wizard-step-basics"),
+        Step::Cadence => t!(lang, "wizard-step-cadence"),
+        Step::Versions => t!(lang, "wizard-step-versions"),
     }
 }
 
@@ -44,20 +47,13 @@ fn previous(step: Step) -> Step {
     }
 }
 
-fn level_label(level: Level) -> &'static str {
-    match level {
-        Level::Mini => "Mini",
-        Level::Plus => "Plus",
-        Level::Elite => "Elite",
-    }
-}
-
 /// The log-value version as the wizard shows it, before the name is typed too.
-fn log_value_label(tracker_name: &str) -> String {
-    match tracker_name.trim() {
-        "" => log_value_text("<tracker name>"),
-        name => log_value_text(name),
-    }
+fn log_value_label(lang: Lang, tracker_name: &str) -> String {
+    let name = match tracker_name.trim() {
+        "" => t!(lang, "wizard-tracker-name-placeholder"),
+        name => name.to_string(),
+    };
+    version_text(lang, &log_value_text(&name), true)
 }
 
 #[cfg(test)]
@@ -66,16 +62,9 @@ mod tests {
 
     #[test]
     fn the_log_value_version_follows_the_typed_tracker_name() {
-        assert_eq!(log_value_label(" Weight "), "Log Weight");
-        assert_eq!(log_value_label("  "), "Log <tracker name>");
-    }
-}
-
-fn cadence_label(cadence: Cadence) -> &'static str {
-    match cadence {
-        Cadence::Daily => "Daily",
-        Cadence::Weekly => "Weekly",
-        Cadence::Monthly => "Monthly",
+        assert_eq!(log_value_label(Lang::En, " Weight "), "Log Weight");
+        assert_eq!(log_value_label(Lang::En, "  "), "Log <tracker name>");
+        assert_eq!(log_value_label(Lang::De, "Gewicht"), "Gewicht eintragen");
     }
 }
 
@@ -86,6 +75,7 @@ pub fn HabitWizard(
     default_cadence: Cadence,
     on_close: EventHandler<bool>,
 ) -> Element {
+    let lang = use_lang();
     let existing = habit.as_ref().map(HabitEdit::from_habit);
     let editing_id = habit.as_ref().map(|h| h.id);
     let is_edit = editing_id.is_some();
@@ -229,7 +219,7 @@ pub fn HabitWizard(
                         step.set(Step::Cadence);
                     }
                     errors.set(Vec::new());
-                    failure.set(Some(other.to_string()));
+                    failure.set(Some(error_text(lang, &other)));
                 }
             }
         });
@@ -259,7 +249,7 @@ pub fn HabitWizard(
                     versions.write().retain(|v| v.id != Some(version));
                     failure.set(None);
                 }
-                Err(e) => failure.set(Some(e.to_string())),
+                Err(e) => failure.set(Some(error_text(lang, &e))),
             }
         });
     });
@@ -271,16 +261,16 @@ pub fn HabitWizard(
             div { class: "card-body p-4 gap-3",
                 h2 { class: "card-title",
                     if is_edit {
-                        "Edit habit"
+                        {t!(lang, "wizard-edit-title")}
                     } else {
-                        "New habit"
+                        {t!(lang, "wizard-new-title")}
                     }
                 }
                 ul { class: "steps w-full",
                     for s in STEPS {
                         li {
                             class: if step_number(s) <= step_number(current) { "step step-primary" } else { "step" },
-                            "{step_label(s)}"
+                            {step_label(lang, s)}
                         }
                     }
                 }
@@ -288,7 +278,7 @@ pub fn HabitWizard(
                     div { id: "errors", class: "alert alert-error",
                         ul {
                             for e in errors() {
-                                li { "{e.message}" }
+                                li { {form_error(lang, &e)} }
                             }
                         }
                     }
@@ -301,28 +291,28 @@ pub fn HabitWizard(
                         input {
                             id: "title",
                             class: "input w-full",
-                            placeholder: "Title",
+                            placeholder: t!(lang, "wizard-title"),
                             value: "{title}",
                             oninput: move |e| title.set(e.value()),
                         }
                         textarea {
                             id: "why",
                             class: "textarea w-full",
-                            placeholder: "Why: what is this habit for?",
+                            placeholder: t!(lang, "wizard-why"),
                             value: "{why}",
                             oninput: move |e| why.set(e.value()),
                         }
                         textarea {
                             id: "what",
                             class: "textarea w-full",
-                            placeholder: "What: what will you do?",
+                            placeholder: t!(lang, "wizard-what"),
                             value: "{what}",
                             oninput: move |e| what.set(e.value()),
                         }
                         textarea {
                             id: "if-not",
                             class: "textarea w-full",
-                            placeholder: "If not: what happens when you skip?",
+                            placeholder: t!(lang, "wizard-if-not"),
                             value: "{if_not}",
                             oninput: move |e| if_not.set(e.value()),
                         }
@@ -340,11 +330,11 @@ pub fn HabitWizard(
                                         disabled: is_edit,
                                         onchange: move |_| cadence.set(c),
                                     }
-                                    "{cadence_label(c)}"
+                                    {cadence_name(lang, c)}
                                 }
                             }
                         }
-                        p { class: "text-sm opacity-60", "The cadence is chosen once, when the habit is created." }
+                        p { class: "text-sm opacity-60", {t!(lang, "wizard-cadence-fixed")} }
                         div { class: "flex flex-col gap-2 border-t border-base-300 pt-3",
                             label { class: "flex items-center gap-2",
                                 input {
@@ -355,20 +345,20 @@ pub fn HabitWizard(
                                     disabled: locked,
                                     onchange: move |e| tracker_on.set(e.checked()),
                                 }
-                                "Track a value (weight, pages, ...)"
+                                {t!(lang, "wizard-track-value")}
                             }
                             if tracker_on() {
                                 input {
                                     id: "tracker-name",
                                     class: "input w-full",
-                                    placeholder: "Name, e.g. Weight",
+                                    placeholder: t!(lang, "wizard-tracker-name"),
                                     value: "{tracker_name}",
                                     oninput: move |e| tracker_name.set(e.value()),
                                 }
                                 input {
                                     id: "tracker-unit",
                                     class: "input w-full",
-                                    placeholder: "Unit, e.g. kg",
+                                    placeholder: t!(lang, "wizard-tracker-unit"),
                                     value: "{tracker_unit}",
                                     disabled: locked,
                                     oninput: move |e| tracker_unit.set(e.value()),
@@ -376,6 +366,7 @@ pub fn HabitWizard(
                             }
                             if tracker_on() {
                                 {target_section(
+                                    lang,
                                     &ladder,
                                     &tracker_unit(),
                                     current_period,
@@ -388,7 +379,7 @@ pub fn HabitWizard(
                             }
                             if locked {
                                 p { id: "unit-locked", class: "text-sm opacity-60",
-                                    "The unit is locked because values are recorded. Clear those check-ins to change it. The name stays editable."
+                                    {t!(lang, "wizard-unit-locked")}
                                 }
                             }
                         }
@@ -396,7 +387,7 @@ pub fn HabitWizard(
                     Step::Versions => rsx! {
                         for level in Level::ALL {
                             div { class: "flex flex-col gap-2",
-                                h3 { class: "font-semibold", "{level_label(level)}" }
+                                h3 { class: "font-semibold", {level_name(lang, level)} }
                                 // The log-value version leads the minis while there is a
                                 // tracker; it follows the tracker name and has no Delete.
                                 if level == Level::Mini && tracker_on() {
@@ -404,14 +395,14 @@ pub fn HabitWizard(
                                         div { class: "flex items-center gap-2",
                                             input {
                                                 class: "input w-full",
-                                                value: "{log_value_label(&tracker_name())}",
+                                                value: log_value_label(lang, &tracker_name()),
                                                 readonly: true,
                                                 disabled: true,
                                             }
-                                            span { class: "badge badge-ghost whitespace-nowrap", "tracker" }
+                                            span { class: "badge badge-ghost whitespace-nowrap", {t!(lang, "version-tracker-badge")} }
                                         }
                                         p { class: "text-sm opacity-60",
-                                            "Logging the value counts as a mini. It follows the tracker name and goes when the tracker does."
+                                            {t!(lang, "wizard-log-value-hint")}
                                         }
                                     }
                                 }
@@ -420,7 +411,7 @@ pub fn HabitWizard(
                                         input {
                                             id: "version-{i}",
                                             class: "input w-full",
-                                            placeholder: "{level_label(level)} version",
+                                            placeholder: t!(lang, "wizard-version-placeholder", level = level.as_str()),
                                             value: "{v.text}",
                                             oninput: move |e| versions.write()[i].text = e.value(),
                                         }
@@ -429,7 +420,7 @@ pub fn HabitWizard(
                                             id: "delete-{i}",
                                             disabled: busy(),
                                             onclick: move |_| delete.call(i),
-                                            "Delete"
+                                            {t!(lang, "wizard-delete")}
                                         }
                                     }
                                 }
@@ -444,22 +435,22 @@ pub fn HabitWizard(
                                                 text: String::new(),
                                             })
                                     },
-                                    "Add {level_label(level)} version"
+                                    {t!(lang, "wizard-add-version", level = level.as_str())}
                                 }
                             }
                         }
                     },
                 }
                 div { class: "card-actions justify-between",
-                    button { class: "btn", onclick: move |_| on_close.call(false), "Cancel" }
+                    button { class: "btn", onclick: move |_| on_close.call(false), {t!(lang, "wizard-cancel")} }
                     div { class: "flex gap-2",
                         if current != Step::Basics {
-                            button { class: "btn", onclick: move |_| step.set(previous(current)), "Back" }
+                            button { class: "btn", onclick: move |_| step.set(previous(current)), {t!(lang, "wizard-back")} }
                         }
                         if current == Step::Versions {
-                            button { class: "btn btn-primary", id: "save", disabled: busy(), onclick: save, "Save" }
+                            button { class: "btn btn-primary", id: "save", disabled: busy(), onclick: save, {t!(lang, "wizard-save")} }
                         } else {
-                            button { class: "btn btn-primary", onclick: move |_| step.set(next(current)), "Next" }
+                            button { class: "btn btn-primary", onclick: move |_| step.set(next(current)), {t!(lang, "wizard-next")} }
                         }
                     }
                 }
@@ -472,6 +463,7 @@ pub fn HabitWizard(
 /// otherwise the target in effect, set/remove actions and the locked history.
 #[allow(clippy::too_many_arguments)]
 fn target_section(
+    lang: Lang,
     ladder: &[Target],
     unit: &str,
     current: Period,
@@ -496,9 +488,9 @@ fn target_section(
                         value: "{d.as_str()}",
                         selected: dir() == d,
                         if d == Direction::AtLeast {
-                            "\u{2265} at least"
+                            {t!(lang, "target-at-least")}
                         } else {
-                            "\u{2264} at most"
+                            {t!(lang, "target-at-most")}
                         }
                     }
                 }
@@ -507,7 +499,7 @@ fn target_section(
                 id: "target-value",
                 class: "input w-full",
                 inputmode: "decimal",
-                placeholder: "Target value",
+                placeholder: t!(lang, "target-value"),
                 value: "{val}",
                 oninput: move |e| val.set(e.value()),
             }
@@ -525,7 +517,7 @@ fn target_section(
                             checked: open(),
                             onchange: move |e| open.set(e.checked()),
                         }
-                        "Set a target"
+                        {t!(lang, "target-set")}
                     }
                     if open() {
                         {fields}
@@ -534,16 +526,18 @@ fn target_section(
                 (Some(latest), shown) => rsx! {
                     div { id: "target-current", class: "flex items-center justify-between gap-2",
                         span { class: if remove() { "line-through opacity-60" } else { "" },
-                            "Target: "
-                            b { "{target_text(&shown.unwrap_or(latest), unit)}" }
-                            " {target_since(&shown.unwrap_or(latest))}"
+                            {t!(lang, "target-current")}
+                            " "
+                            b { {target_text(lang, &shown.unwrap_or(latest), unit)} }
+                            " "
+                            {target_since(lang, &shown.unwrap_or(latest))}
                         }
                         if remove() {
                             button {
                                 class: "btn btn-sm",
                                 id: "target-undo",
                                 onclick: move |_| remove.set(false),
-                                "Undo"
+                                {t!(lang, "target-undo")}
                             }
                         } else if latest_removable(ladder, current) {
                             button {
@@ -553,13 +547,13 @@ fn target_section(
                                     remove.set(true);
                                     open.set(false);
                                 },
-                                "Remove"
+                                {t!(lang, "target-remove")}
                             }
                         }
                     }
                     if !remove() && !latest_removable(ladder, current) {
                         p { class: "text-sm opacity-60", id: "target-locked",
-                            "This target started in an earlier period, so it can't be removed. Set a new one to change it from now on."
+                            {t!(lang, "target-locked-hint")}
                         }
                     }
                     if !remove() {
@@ -567,12 +561,12 @@ fn target_section(
                             class: "btn btn-sm self-start",
                             id: "target-new",
                             onclick: move |_| open.set(!open()),
-                            "Set a new target\u{2026}"
+                            {t!(lang, "target-set-new")}
                         }
                         if open() {
                             {fields}
                             p { class: "text-sm opacity-60",
-                                "Starts this period and never changes earlier ones. Replaces the current target if that started this period."
+                                {t!(lang, "target-new-hint")}
                             }
                         }
                     }
@@ -581,14 +575,14 @@ fn target_section(
                             class: "btn btn-sm btn-ghost self-start",
                             id: "target-history",
                             onclick: move |_| history_open.set(!history_open()),
-                            "History ({earlier.len()})"
+                            {t!(lang, "target-history", count = earlier.len())}
                         }
                         if history_open() {
                             ul { class: "flex flex-col gap-1", id: "target-history-list",
                                 for (i , t) in earlier.iter().enumerate() {
                                     li { key: "{i}", class: "flex items-center justify-between text-sm opacity-70",
-                                        span { "{target_text(t, unit)} {target_since(t)}" }
-                                        span { class: "badge badge-ghost", "locked" }
+                                        span { "{target_text(lang, t, unit)} {target_since(lang, t)}" }
+                                        span { class: "badge badge-ghost", {t!(lang, "target-locked-badge")} }
                                     }
                                 }
                             }

@@ -11,9 +11,11 @@ mod back;
 mod check_in;
 mod confirm;
 mod db;
+mod i18n;
 mod icon;
 mod labels;
 mod marker;
+mod messages;
 mod streak;
 mod value_chart;
 mod wizard;
@@ -31,15 +33,13 @@ compile_error!("the `qa` feature is debug-only and must not be enabled in a rele
 
 use confirm::{ConfirmEnd, End};
 use db::SqlitePersistence;
+use i18n::{Lang, t, use_lang};
 use icon::{Icon, IconKind};
+use messages::{cadence_name, error_text};
 use streak::Health;
 use wizard::HabitWizard;
 
-const TABS: [(Cadence, &str); 3] = [
-    (Cadence::Daily, "Daily"),
-    (Cadence::Weekly, "Weekly"),
-    (Cadence::Monthly, "Monthly"),
-];
+const TABS: [Cadence; 3] = [Cadence::Daily, Cadence::Weekly, Cadence::Monthly];
 
 const APP_CSS: Asset = asset!("/assets/app.css");
 
@@ -91,6 +91,8 @@ fn QaBar(store: Store, on_change: EventHandler<()>) -> Element {
 fn App() -> Element {
     // Dioxus runs `use_resource` inside the tokio runtime sqlx needs.
     let store = use_resource(open_store);
+    // Read once: the device language at start, for every component below.
+    let lang = use_context_provider(i18n::device_lang);
     #[cfg(target_os = "android")]
     back::use_back_to_background();
     let mut screen = use_signal(|| Screen::Habits);
@@ -102,7 +104,7 @@ fn App() -> Element {
         main { class: "mx-auto max-w-xl p-4 pb-32",
             match &*store.read() {
                 None => rsx! { span { class: "loading loading-spinner" } },
-                Some(Err(e)) => rsx! { div { class: "alert alert-error", "Database error: {e}" } },
+                Some(Err(e)) => rsx! { div { class: "alert alert-error", {t!(lang, "error-database", detail = e.as_str())} } },
                 Some(Ok(s)) => rsx! {
                     QaBar { store: s.clone(), on_change: move |_| epoch += 1 }
                     match screen() {
@@ -117,11 +119,12 @@ fn App() -> Element {
                 button {
                     key: "{name}",
                     role: "tab",
+                    // The id stays English: it names the element, not the screen.
                     id: "nav-{name}",
                     class: if screen() == target { "dock-active" } else { "" },
                     aria_selected: screen() == target,
                     onclick: move |_| screen.set(target),
-                    span { class: "dock-label", "{name}" }
+                    span { class: "dock-label", {target.label(lang)} }
                 }
             }
         }
@@ -135,10 +138,21 @@ enum Screen {
     Overview,
 }
 
+impl Screen {
+    /// The name on the bottom navigation.
+    fn label(self, lang: Lang) -> String {
+        match self {
+            Screen::Habits => t!(lang, "nav-habits"),
+            Screen::Overview => t!(lang, "nav-overview"),
+        }
+    }
+}
+
 const SCREENS: [(Screen, &str); 2] = [(Screen::Habits, "Habits"), (Screen::Overview, "Overview")];
 
 #[component]
 fn HabitsScreen(store: Store) -> Element {
+    let lang = use_lang();
     let mut creating = use_signal(|| false);
     let mut editing = use_signal(|| None::<Habit>);
     let mut refresh = use_signal(|| 0u32);
@@ -163,23 +177,23 @@ fn HabitsScreen(store: Store) -> Element {
     });
     rsx! {
         div { role: "tablist", class: "tabs tabs-border mb-4",
-            for (c , name) in TABS {
+            for c in TABS {
                 button {
-                    key: "{name}",
+                    key: "{c.as_str()}",
                     role: "tab",
                     id: "tab-{c.as_str()}",
                     class: if tab() == c { "tab tab-active" } else { "tab" },
                     aria_selected: tab() == c,
                     onclick: move |_| tab.set(c),
-                    "{name}"
+                    {cadence_name(lang, c)}
                 }
             }
         }
         match &*windows.read() {
             None => rsx! { span { class: "loading loading-spinner" } },
-            Some(Err(e)) => rsx! { div { class: "alert alert-error", "{e}" } },
+            Some(Err(e)) => rsx! { div { class: "alert alert-error", {error_text(lang, e)} } },
             Some(Ok(list)) if list.is_empty() => rsx! {
-                p { class: "opacity-60", "No {tab().as_str()} habits yet. Tap + to create one." }
+                p { class: "opacity-60", {t!(lang, "habits-empty", cadence = tab().as_str())} }
             },
             Some(Ok(list)) => rsx! {
                 for w in list.iter() {
@@ -196,7 +210,7 @@ fn HabitsScreen(store: Store) -> Element {
         if let Some(Ok(list)) = &*ended.read() {
             if !list.is_empty() {
                 details { id: "ended", class: "mt-6",
-                    summary { class: "cursor-pointer font-semibold", "Ended habits ({list.len()})" }
+                    summary { class: "cursor-pointer font-semibold", {t!(lang, "habits-ended", count = list.len())} }
                     for h in list.iter() {
                         EndedRow {
                             key: "{h.id.0}",
@@ -224,7 +238,7 @@ fn HabitsScreen(store: Store) -> Element {
         } else {
             button {
                 class: "btn btn-circle btn-primary btn-lg fixed bottom-20 right-6 text-2xl",
-                aria_label: "Create habit",
+                aria_label: t!(lang, "habits-create"),
                 onclick: move |_| creating.set(true),
                 "+"
             }
@@ -235,9 +249,10 @@ fn HabitsScreen(store: Store) -> Element {
 /// One line of the Ended habits list, with Reactivate.
 #[component]
 fn EndedRow(store: Store, habit: Habit, on_change: EventHandler<()>) -> Element {
+    let lang = use_lang();
     let label = match habit.status() {
-        Status::Achieved => "Achieved",
-        _ => "Abandoned",
+        Status::Achieved => t!(lang, "status-achieved"),
+        _ => t!(lang, "status-abandoned"),
     };
     let id = habit.id;
     rsx! {
@@ -248,7 +263,7 @@ fn EndedRow(store: Store, habit: Habit, on_change: EventHandler<()>) -> Element 
             }
             button {
                 class: "btn btn-sm border-base-300 bg-base-100",
-                aria_label: "Reactivate {habit.title}",
+                aria_label: t!(lang, "habits-reactivate-label", title = habit.title.as_str()),
                 onclick: move |_| {
                     let habits = store.0.clone();
                     spawn(async move {
@@ -257,7 +272,7 @@ fn EndedRow(store: Store, habit: Habit, on_change: EventHandler<()>) -> Element 
                         }
                     });
                 },
-                "Reactivate"
+                {t!(lang, "habits-reactivate")}
             }
         }
     }
@@ -270,6 +285,7 @@ fn HabitCard(
     on_change: EventHandler<()>,
     on_edit: EventHandler<Habit>,
 ) -> Element {
+    let lang = use_lang();
     let mut selected = use_signal(|| None::<Period>);
     let strip_id = format!("strip-{}", window.habit.id.0);
     let centre_id = strip_id.clone();
@@ -340,9 +356,9 @@ fn HabitCard(
                     }
                     button {
                         class: "btn btn-ghost btn-sm text-cerulean-700",
-                        aria_label: "Edit habit",
+                        aria_label: t!(lang, "habits-edit-label"),
                         onclick: move |_| on_edit.call(habit.clone()),
-                        "Edit"
+                        {t!(lang, "habits-edit")}
                     }
                 }
                 // Its own white box, so the cells stay readable on a tinted card.
@@ -387,14 +403,14 @@ fn HabitCard(
                         id: "achieve",
                         onclick: move |_| ending.set(Some(End::Achieved)),
                         Icon { kind: IconKind::Check }
-                        "Achieved"
+                        {t!(lang, "end-achieved")}
                     }
                     button {
                         class: "btn btn-sm border bg-base-100 font-semibold text-cerulean-700 {edge}",
                         id: "abandon",
                         onclick: move |_| ending.set(Some(End::Abandoned)),
                         Icon { kind: IconKind::Cross, class: "text-missed" }
-                        "Abandon"
+                        {t!(lang, "end-abandon")}
                     }
                 }
             }
@@ -412,7 +428,7 @@ fn HabitCard(
                             spawn(async move {
                                 match habits.set_status(habit_id, end.status(), today()).await {
                                     Ok(_) => on_change.call(()),
-                                    Err(e) => end_error.set(Some(e.to_string())),
+                                    Err(e) => end_error.set(Some(error_text(lang, &e))),
                                 }
                             });
                         }
@@ -441,7 +457,8 @@ struct Frozen {
 /// below the strip with a halo, so it is clear which day is being edited.
 #[component]
 fn CellView(cell: Cell, is_today: bool, open: bool, on_select: EventHandler<Period>) -> Element {
-    let (top, bottom) = labels::cell_labels(cell.period);
+    let lang = use_lang();
+    let (top, bottom) = labels::cell_labels(lang, cell.period);
     let kind = marker::MarkerKind::of_state(cell.state);
     let tone = kind.tone();
     let frame = cell_frame(cell.state, is_today);
@@ -462,7 +479,7 @@ fn CellView(cell: Cell, is_today: bool, open: bool, on_select: EventHandler<Peri
             div {
                 class: "mt-1 flex h-9 w-9 items-center justify-center rounded-lg border text-lg {frame} {tone}",
                 style: "{halo}",
-                marker::Marker { kind, label: kind.name() }
+                marker::Marker { kind, label: kind.label(lang) }
             }
         }
     }

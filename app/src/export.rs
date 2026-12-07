@@ -1,5 +1,9 @@
 //! Export seam: hands the export JSON to the platform. The JNI implementation
-//! lives in `android`; tests use `FakeExporter`.
+//! lives in `android`; tests use `FakeExporter`. The JSON itself is
+//! language-free; only the share sheet's title and the messages follow the
+//! user's language.
+
+use crate::i18n::{Lang, t};
 
 #[cfg(target_os = "android")]
 pub mod android;
@@ -62,35 +66,60 @@ impl Exporter for FakeExporter {
 /// verified 100 KB) rather than trusting the estimate.
 const MAX_SHARE_BYTES: usize = 250_000;
 
+/// Why an export was not shared.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExportFailure {
+    /// Reading the history failed.
+    Read(gummiband_core::Error),
+    /// The JSON is over the share sheet's limit; both in KB.
+    TooLarge { kb: usize, limit_kb: usize },
+    /// The platform refused; the detail is technical and stays as it is.
+    Share(ExportError),
+}
+
+impl ExportFailure {
+    /// The message under the Export button.
+    pub fn text(&self, lang: Lang) -> String {
+        match self {
+            ExportFailure::Read(e) => crate::messages::error_text(lang, e),
+            ExportFailure::TooLarge { kb, limit_kb } => {
+                t!(lang, "export-too-large", size = *kb, limit = *limit_kb)
+            }
+            ExportFailure::Share(e) => t!(lang, "export-failed", detail = e.0.as_str()),
+        }
+    }
+}
+
 /// Share the whole history as JSON; returns what was shared.
 pub async fn share_export<P: gummiband_core::Persistence>(
     habits: &gummiband_core::Habits<P>,
     exporter: &impl Exporter,
     today: chrono::NaiveDate,
-) -> Result<String, String> {
-    share_with_limit(habits, exporter, today, MAX_SHARE_BYTES).await
+    lang: Lang,
+) -> Result<String, ExportFailure> {
+    share_with_limit(habits, exporter, today, lang, MAX_SHARE_BYTES).await
 }
 
 async fn share_with_limit<P: gummiband_core::Persistence>(
     habits: &gummiband_core::Habits<P>,
     exporter: &impl Exporter,
     today: chrono::NaiveDate,
+    lang: Lang,
     max: usize,
-) -> Result<String, String> {
+) -> Result<String, ExportFailure> {
     let json = habits
         .export(today, env!("CARGO_PKG_VERSION"))
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(ExportFailure::Read)?;
     if json.len() > max {
-        return Err(format!(
-            "The export is too large to share ({} KB, limit {} KB).",
-            json.len() / 1000,
-            max / 1000
-        ));
+        return Err(ExportFailure::TooLarge {
+            kb: json.len() / 1000,
+            limit_kb: max / 1000,
+        });
     }
     exporter
-        .share_text("Gummiband export", &json)
-        .map_err(|e| e.to_string())?;
+        .share_text(&t!(lang, "export-share-title"), &json)
+        .map_err(ExportFailure::Share)?;
     Ok(json)
 }
 
@@ -134,13 +163,16 @@ mod tests {
     async fn the_export_json_is_handed_to_the_exporter() {
         let habits = one_habit().await;
         let fake = FakeExporter::default();
-        let sent = share_export(&habits, &fake, today()).await.unwrap();
+        let sent = share_export(&habits, &fake, today(), Lang::En)
+            .await
+            .unwrap();
         let json = habits
             .export(today(), env!("CARGO_PKG_VERSION"))
             .await
             .unwrap();
         let shared = fake.shared.borrow();
         assert_eq!(shared.len(), 1);
+        assert_eq!(shared[0].0, "Gummiband export");
         assert_eq!(shared[0].1, json);
         assert_eq!(sent, json);
         assert!(json.contains("\"appVersion\": \"0.1.0\""));
@@ -150,10 +182,17 @@ mod tests {
     async fn a_payload_over_the_limit_is_refused_with_a_clear_message() {
         let habits = one_habit().await;
         let fake = FakeExporter::default();
-        let err = share_with_limit(&habits, &fake, today(), 100)
+        let err = share_with_limit(&habits, &fake, today(), Lang::En, 100)
             .await
             .unwrap_err();
-        assert!(err.contains("too large"), "{err}");
+        assert!(matches!(err, ExportFailure::TooLarge { limit_kb: 0, .. }));
+        let text = err.text(Lang::En);
+        assert!(text.contains("too large"), "{text}");
+        assert!(
+            err.text(Lang::De).contains("zu groß"),
+            "{}",
+            err.text(Lang::De)
+        );
         assert!(fake.shared.borrow().is_empty());
     }
 
@@ -167,8 +206,11 @@ mod tests {
     #[tokio::test]
     async fn an_exporter_failure_becomes_a_message() {
         let habits = one_habit().await;
-        let err = share_export(&habits, &Broken, today()).await.unwrap_err();
-        assert!(err.contains("no activity"), "{err}");
+        let err = share_export(&habits, &Broken, today(), Lang::En)
+            .await
+            .unwrap_err();
+        let text = err.text(Lang::En);
+        assert!(text.contains("no activity"), "{text}");
     }
 
     #[test]

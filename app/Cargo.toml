@@ -10,6 +10,9 @@ gummiband-core = { path = "../core" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 uuid = { version = "1.29.3", features = ["v4"] }
+# Translations: the .ftl files in `locales/`, looked up by `i18n::t!`.
+fluent-bundle = "0.16.0"
+unic-langid = "0.9.6"
 
 [target.'cfg(target_os = "android")'.dependencies]
 robius-directories = "6.0.1"
@@ -30,3 +33,5 @@ qa = []
 [dev-dependencies]
 gummiband-core = { path = "../core", features = ["test-support"] }
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
+# The key-set test reads the .ftl files' messages and variables.
+fluent-syntax = "0.12.0"
