@@ -20,6 +20,10 @@ log = "0.4"
 uuid = { version = "1.29.3", features = ["v4"] }
 # Translations: the .ftl files in `locales/`, looked up by `i18n::t!`.
 fluent-bundle = "0.16.0"
+# A check-in's database write outlives the panel that started it (#88); the
+# oneshot hands the result back if the panel is still there. Already in the
+# tree through dioxus.
+futures-channel = "0.3.34"
 unic-langid = "0.9.6"
 
 [target.'cfg(target_os = "android")'.dependencies]
