@@ -34,9 +34,10 @@ depends = ["css:build"]
 run = "cargo test --workspace"
 
 [tasks.check]
-description = "fmt + clippy + tests"
+description = "manifest check + fmt + clippy + tests"
 depends = ["css:build"]
 run = [
+  "scripts/check-manifest.sh",
   "cargo fmt --check",
   "cargo clippy --workspace --all-targets -- -D warnings",
   "cargo clippy -p gummiband --all-targets --features qa -- -D warnings",
@@ -117,6 +118,10 @@ run = "adb"
 [tasks."release:install"]
 description = "Install dist/gummiband-release.apk on the connected phone (replaces a build signed with the same key)"
 run = "adb install -r dist/gummiband-release.apk"
+
+[tasks."android:manifest-check"]
+description = "Fail if app/android/AndroidManifest.xml drifted from the pinned dx's manifest template"
+run = "scripts/check-manifest.sh"
 
 [tasks."android:icons"]
 description = "Render app/android/icon/*.svg into app/android/res (launcher icon; needs rsvg-convert + magick)"
