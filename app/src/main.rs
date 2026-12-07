@@ -280,26 +280,18 @@ fn HabitCard(
              ?.scrollIntoView({{inline:'center',block:'nearest'}})"
         ));
     });
-    // The streak over the whole history, read again whenever the cells
-    // change, which is when a check-in did.
+    // The streak over the whole history comes with the window, read in the
+    // same pass for every card (#50).
     let habit_id = window.habit.id;
-    let streak_store = store.clone();
-    let streak = use_resource(use_reactive!(|(window)| {
-        let habits = streak_store.0.clone();
-        async move {
-            let _ = window;
-            habits.streak(habit_id, today()).await.ok()
-        }
-    }));
     let live = Frozen {
         cells: window.cells.clone(),
-        streak: streak().flatten(),
+        streak: window.streak,
     };
     // While the check-in panel is open the card keeps what it showed when the
     // panel opened; see `Frozen`.
     let mut frozen = use_signal(|| None::<Frozen>);
     let Frozen { cells, streak } = frozen().unwrap_or_else(|| live.clone());
-    let health = streak.map_or(Health::Steady, Health::of);
+    let health = Health::of(streak);
     let edge = health.edge();
     let habit = window.habit.clone();
     // Achieved or Abandon tapped: the confirm is open.
@@ -323,15 +315,17 @@ fn HabitCard(
         move |_| {
             let habits = store.0.clone();
             spawn(async move {
-                let streak = habits.streak(habit_id, today()).await.ok();
-                let cells = habits.window(cadence, today()).await.ok().and_then(|all| {
-                    all.into_iter()
-                        .find(|w| w.habit.id == habit_id)
-                        .map(|w| w.cells)
-                });
+                let live = habits
+                    .window(cadence, today())
+                    .await
+                    .ok()
+                    .and_then(|all| all.into_iter().find(|w| w.habit.id == habit_id));
                 // The panel may have closed meanwhile; then nothing is frozen.
-                if let (Some(cells), true) = (cells, selected.peek().is_some()) {
-                    frozen.set(Some(Frozen { cells, streak }));
+                if let (Some(w), true) = (live, selected.peek().is_some()) {
+                    frozen.set(Some(Frozen {
+                        cells: w.cells,
+                        streak: w.streak,
+                    }));
                 }
             });
         }
@@ -342,9 +336,7 @@ fn HabitCard(
                 div { class: "flex items-center justify-between gap-2",
                     h2 { class: "card-title min-w-0",
                         "{window.habit.title}"
-                        if let Some(s) = streak {
-                            streak::StreakView { streak: s }
-                        }
+                        streak::StreakView { streak }
                     }
                     button {
                         class: "btn btn-ghost btn-sm text-cerulean-700",
@@ -442,7 +434,7 @@ fn HabitCard(
 #[derive(Clone, PartialEq)]
 struct Frozen {
     cells: Vec<Cell>,
-    streak: Option<Streak>,
+    streak: Streak,
 }
 
 /// One period of the strip. `open` marks the cell whose check-in is open

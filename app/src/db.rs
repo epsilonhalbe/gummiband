@@ -1,5 +1,6 @@
 //! Storage: sqlx + bundled SQLite behind the core `Persistence` seam.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gummiband_core::{
@@ -7,7 +8,7 @@ use gummiband_core::{
     NewHabit, Period, Persistence, Status, StatusChange, StorageError, Target, Tracker, Version,
     VersionId,
 };
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteRow};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
@@ -164,24 +165,96 @@ async fn write_targets(
     Ok(())
 }
 
+/// A load statement: `select` (with the habit table as `h`), the filter on
+/// which habits are read (`?1` the cadence, `?2` the uuid, either NULL), then
+/// `ORDER BY order`. A macro, so the SQL stays the `&'static str` sqlx wants.
+macro_rules! load_sql {
+    ($select:literal, $order:literal) => {
+        concat!(
+            $select,
+            " WHERE (?1 IS NULL OR h.cadence = ?1) AND (?2 IS NULL OR h.uuid = ?2) ORDER BY ",
+            $order
+        )
+    };
+}
+
+/// The rows of one child table (versions, status changes, targets) for every
+/// habit a load reads, grouped by the habit's row id in the order `sql`
+/// gives: one statement, however many habits.
+async fn rows_by_habit(
+    conn: &mut sqlx::SqliteConnection,
+    sql: &'static str,
+    cadence: Option<Cadence>,
+    id: Option<HabitId>,
+) -> Result<HashMap<i64, Vec<SqliteRow>>, StorageError> {
+    let rows = sqlx::query(sql)
+        .bind(cadence.map(Cadence::as_str))
+        .bind(id.map(|id| id.0.to_string()))
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(storage)?;
+    let mut grouped: HashMap<i64, Vec<SqliteRow>> = HashMap::new();
+    for row in rows {
+        grouped.entry(row.get("habit_id")).or_default().push(row);
+    }
+    Ok(grouped)
+}
+
 impl SqlitePersistence {
     /// Habits in creation order, optionally of one cadence or only the one
     /// with this id. Row ids are used for ordering and joins, never returned.
+    /// Four reads in one transaction, however many habits: the habits, then
+    /// all their versions, status changes and targets (#50).
     async fn load(
         &self,
         cadence: Option<Cadence>,
         id: Option<HabitId>,
     ) -> Result<Vec<Habit>, StorageError> {
-        let rows = sqlx::query(
-            "SELECT id, uuid, cadence, title, why, what, if_not, created_period, tracker_name, \
-             tracker_unit FROM habit \
-             WHERE (?1 IS NULL OR cadence = ?1) AND (?2 IS NULL OR uuid = ?2) ORDER BY id",
-        )
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let rows = sqlx::query(load_sql!(
+            "SELECT h.id, h.uuid, h.cadence, h.title, h.why, h.what, h.if_not, \
+             h.created_period, h.tracker_name, h.tracker_unit FROM habit h",
+            "h.id"
+        ))
         .bind(cadence.map(Cadence::as_str))
         .bind(id.map(|id| id.0.to_string()))
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await
         .map_err(storage)?;
+        let mut version_rows = rows_by_habit(
+            &mut tx,
+            load_sql!(
+                "SELECT v.habit_id, v.uuid, v.level, v.text, v.archived, v.log_value \
+                 FROM version v JOIN habit h ON h.id = v.habit_id",
+                "v.log_value DESC, v.id"
+            ),
+            cadence,
+            id,
+        )
+        .await?;
+        let mut history_rows = rows_by_habit(
+            &mut tx,
+            load_sql!(
+                "SELECT s.habit_id, s.status, s.from_period \
+                 FROM status_change s JOIN habit h ON h.id = s.habit_id",
+                "s.id"
+            ),
+            cadence,
+            id,
+        )
+        .await?;
+        let mut target_rows = rows_by_habit(
+            &mut tx,
+            load_sql!(
+                "SELECT t.habit_id, t.direction, t.value, t.from_period \
+                 FROM target t JOIN habit h ON h.id = t.habit_id",
+                "t.id"
+            ),
+            cadence,
+            id,
+        )
+        .await?;
+        tx.commit().await.map_err(storage)?;
         let mut habits = Vec::new();
         for row in rows {
             let cadence_key: String = row.get("cadence");
@@ -191,16 +264,8 @@ impl SqlitePersistence {
             let habit_uuid: String = row.get("uuid");
             let key: String = row.get("created_period");
             let created = Period::from_key(cadence, &key).ok_or_else(|| corrupt("period", &key))?;
-            let version_rows = sqlx::query(
-                "SELECT id, uuid, level, text, archived, log_value FROM version \
-                 WHERE habit_id = ? ORDER BY log_value DESC, id",
-            )
-            .bind(id)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(storage)?;
             let mut versions = Vec::new();
-            for v in version_rows {
+            for v in version_rows.remove(&id).unwrap_or_default() {
                 let level: String = v.get("level");
                 versions.push(Version {
                     id: VersionId(parse_uuid(&v.get::<String, _>("uuid"))?),
@@ -210,15 +275,8 @@ impl SqlitePersistence {
                     log_value: v.get::<i64, _>("log_value") != 0,
                 });
             }
-            let history_rows = sqlx::query(
-                "SELECT status, from_period FROM status_change WHERE habit_id = ? ORDER BY id",
-            )
-            .bind(id)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(storage)?;
             let mut history = Vec::new();
-            for r in history_rows {
+            for r in history_rows.remove(&id).unwrap_or_default() {
                 let status: String = r.get("status");
                 let from: String = r.get("from_period");
                 history.push(StatusChange {
@@ -227,15 +285,8 @@ impl SqlitePersistence {
                         .ok_or_else(|| corrupt("period", &from))?,
                 });
             }
-            let target_rows = sqlx::query(
-                "SELECT direction, value, from_period FROM target WHERE habit_id = ? ORDER BY id",
-            )
-            .bind(id)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(storage)?;
             let mut targets = Vec::new();
-            for r in target_rows {
+            for r in target_rows.remove(&id).unwrap_or_default() {
                 let direction: String = r.get("direction");
                 let from: String = r.get("from_period");
                 targets.push(Target {
@@ -514,7 +565,7 @@ impl Persistence for SqlitePersistence {
 mod tests {
     use super::*;
     use gummiband_core::Habits;
-    use gummiband_core::test_support::contract;
+    use gummiband_core::test_support::{contract, counting};
 
     #[test]
     fn path_is_inside_data_dir() {
@@ -542,6 +593,19 @@ mod tests {
     #[tokio::test]
     async fn sqlx_adapter_satisfies_the_contract() {
         contract::run_all(|| async { SqlitePersistence::new(open_memory().await.unwrap()) }).await;
+    }
+
+    /// #50: one refresh of either screen costs the same store calls with 5
+    /// habits as with 50. Two months of check-ins, not the two years the
+    /// fake runs with: seeding goes one insert at a time and the count does
+    /// not depend on the history's length.
+    #[tokio::test]
+    async fn sqlx_refresh_cost_is_constant_in_the_number_of_habits() {
+        counting::refresh_cost_is_constant_in_the_number_of_habits(
+            || async { SqlitePersistence::new(open_memory().await.unwrap()) },
+            60,
+        )
+        .await;
     }
 
     /// The uuid is the stable identity: required, and never shared by two rows.
