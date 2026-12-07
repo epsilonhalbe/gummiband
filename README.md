@@ -74,7 +74,40 @@ one. The `android:*` tasks call the mise-installed binary explicitly to avoid th
 - `mise run android:emulator`: `android emulator start gummiband`
 - `mise run android:serve` / `android:build`: `dx serve --android` / `dx build --android`
 - `mise run android:doctor`: `dx doctor`
+- `mise run qa:serve` / `qa:build` / `qa:launch` / `qa:check-release`: see QA build below
 - `mise run secrets:*`, `release:keystore`, `release:build`: see Secrets and Release below
+
+## QA build (clock offset, seed data)
+
+The cargo feature `qa` (debug builds only) adds a QA bar above every screen:
+
+- **Clock offset**: buttons move "today" by -30/-7/-1/+1/+7/+30 days, Reset goes back to the real
+  date. The offset is applied in `today()` (`app/src/main.rs`), the only place the app reads the
+  clock, and the screens reload, so the strip, streaks, charts and the export's `exportedAt` all move
+  together. The bar always shows the date in use. It is not stored: a restart starts at the real date.
+- **Seed sample data**: fills an empty database with about 18 months of history, written through
+  the same facade calls as the UI, day by day: habits of all three cadences, misses and runs of
+  misses, two tracked habits with three-step target ladders (at least / at most), an abandoned, an
+  achieved and a reactivated habit, and an archived version that old check-ins still use. It refuses
+  a database that already has habits.
+
+A QA build uses its own database file (`gummiband-qa.db`), so seed data never mixes with a normal
+debug install's data, and its first launch always starts empty.
+
+```sh
+mise run qa:serve              # dx serve --android --features qa
+mise run qa:launch -30 seed    # restart it: today is 30 days ago, seed the database
+mise run qa:launch 0           # restart at the real date
+```
+
+`qa:launch` sends launch intent extras (`adb shell am start -S ... --ei qa_offset_days N --ez qa_seed true`);
+they are read once per launch.
+
+Release builds never contain it, checked twice: `main.rs` has a `compile_error!` for `qa` without
+debug assertions (so `--release --features qa` does not build), and `release:build` runs
+`scripts/check-no-qa.sh` on the signed APK, which fails if the QA marker string is in its native
+library. `mise run qa:check-release [APK]` runs that check by hand. `mise run check` also runs clippy
+with the feature on.
 
 ## CSS decision: aube pipeline, not dx
 
