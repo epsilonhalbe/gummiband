@@ -5,9 +5,9 @@
 
 use chrono::NaiveDate;
 use dioxus::prelude::*;
+use gummiband_core::HabitHistory;
 use gummiband_core::chart::{HIT_RADIUS, PX_PER_DAY, nearest};
 use gummiband_core::value_chart::{self, YScale};
-use gummiband_core::{HabitHistory, PeriodState};
 
 use crate::i18n::{Lang, t, use_lang};
 use crate::labels::{target_text, value_text};
@@ -22,11 +22,14 @@ const TOP: i64 = 14;
 /// Centre of the missed-period crosses; values stay clear of them.
 const BASE_Y: i64 = PLOT_H - 9;
 const DATA_BOTTOM: i64 = PLOT_H - 24;
-/// The value line: the primary shade. Its points are coloured by level.
+/// The value line and its dots: the primary shade. Levels show on the
+/// progress chart above, not here.
 const LINE_COLOR: &str = "var(--color-cerulean-600)";
 /// The stepped target, dashed in the darkest shade so it stays apart from
 /// the line without a second hue.
 const TARGET_COLOR: &str = "var(--color-cerulean-900)";
+/// Diameter of a value dot in px.
+const DOT: i64 = 8;
 
 fn y_of(scale: &YScale, v: f64) -> f64 {
     DATA_BOTTOM as f64 - scale.fraction(v) * (DATA_BOTTOM - TOP) as f64
@@ -36,10 +39,11 @@ fn x_of(x: i64) -> i64 {
     x * PX_PER_DAY + PX_PER_DAY / 2
 }
 
-fn kind_of(state: PeriodState) -> MarkerKind {
-    match state {
-        PeriodState::Done(level) => MarkerKind::of_level(level),
-        _ => MarkerKind::Missed,
+/// A value dot's fill: solid unless the value missed its target.
+fn dot_fill(hit: Option<bool>) -> &'static str {
+    match hit {
+        Some(false) => "var(--color-base-100)",
+        _ => LINE_COLOR,
     }
 }
 
@@ -156,11 +160,13 @@ pub fn ValueCard(
                     }
                 }
                 div {
-                    class: "relative shrink-0",
-                    style: "width: {plot_w}px; height: {PLOT_H}px; color: {LINE_COLOR};",
+                    // Grows to just short of the card's edge so the value lines run the full width.
+                    class: "relative shrink-0 grow mr-3",
+                    style: "min-width: {plot_w}px; height: {PLOT_H}px; color: {LINE_COLOR};",
                     svg {
-                        class: "absolute inset-0",
-                        width: "{plot_w}",
+                        // Overflow: a target label near today may reach into the padding.
+                        class: "absolute inset-0 overflow-visible",
+                        width: "100%",
                         height: "{PLOT_H}",
                         for x in tick_xs.iter() {
                             line {
@@ -177,7 +183,7 @@ pub fn ValueCard(
                             line {
                                 key: "{t}",
                                 x1: "0",
-                                x2: "{plot_w}",
+                                x2: "100%",
                                 y1: "{y_of(&scale, *t)}",
                                 y2: "{y_of(&scale, *t)}",
                                 stroke: "currentColor",
@@ -186,7 +192,7 @@ pub fn ValueCard(
                         }
                         line {
                             x1: "0",
-                            x2: "{plot_w}",
+                            x2: "100%",
                             y1: "{DATA_BOTTOM + 8}",
                             y2: "{DATA_BOTTOM + 8}",
                             stroke: "currentColor",
@@ -234,18 +240,6 @@ pub fn ValueCard(
                                 stroke_linejoin: "round",
                             }
                         }
-                        // Ring on values that hit the target in effect for their period.
-                        for (i , _) in dots.iter().enumerate().filter(|(_, d)| d.hit) {
-                            circle {
-                                key: "h{i}",
-                                cx: "{centres[i].0}",
-                                cy: "{centres[i].1}",
-                                r: "8",
-                                fill: "none",
-                                stroke: TARGET_COLOR,
-                                stroke_width: "1.5",
-                            }
-                        }
                         // Ring on the tapped point.
                         for (i , _) in dots.iter().enumerate().filter(|(_, d)| selected == Some(history.points[d.point].period)) {
                             circle {
@@ -260,21 +254,35 @@ pub fn ValueCard(
                             }
                         }
                     }
+                    // Values are plain dots: the level is on the progress chart
+                    // above. Filled when the value hit the target in effect then
+                    // (or there is no target), hollow when it fell short. A miss
+                    // keeps its cross on the baseline.
                     for (i , d) in dots.iter().enumerate() {
-                        Marker {
-                            key: "m{i}",
-                            kind: kind_of(history.points[d.point].state),
-                            label: match d.value {
-                                Some(v) => t!(lang, "value-chart-point", value = value_text(lang, v, &unit), day = d.x + 1),
-                                None => t!(lang, "value-chart-missed", day = d.x + 1),
+                        match d.value {
+                            Some(v) => rsx! {
+                                div {
+                                    key: "m{i}",
+                                    class: "absolute rounded-full",
+                                    role: "img",
+                                    aria_label: t!(lang, "value-chart-point", value = value_text(lang, v, &unit), day = d.x + 1),
+                                    style: "left: {centres[i].0}px; top: {centres[i].1}px; width: {DOT}px; height: {DOT}px; margin: -{DOT / 2}px 0 0 -{DOT / 2}px; border: 2px solid {LINE_COLOR}; background: {dot_fill(history.points[d.point].hit)};",
+                                }
                             },
-                            class: "absolute",
-                            style: format!(
-                                "left: {}px; top: {}px; margin: -0.5em 0 0 -0.5em; color: {};",
-                                centres[i].0,
-                                centres[i].1,
-                                kind_of(history.points[d.point].state).color(),
-                            ),
+                            None => rsx! {
+                                Marker {
+                                    key: "m{i}",
+                                    kind: MarkerKind::Missed,
+                                    label: t!(lang, "value-chart-missed", day = d.x + 1),
+                                    class: "absolute",
+                                    style: format!(
+                                        "left: {}px; top: {}px; margin: -0.5em 0 0 -0.5em; color: {};",
+                                        centres[i].0,
+                                        centres[i].1,
+                                        MarkerKind::Missed.color(),
+                                    ),
+                                }
+                            },
                         }
                     }
                     div {
