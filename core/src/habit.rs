@@ -63,6 +63,26 @@ pub fn log_value_text(name: &str) -> String {
     format!("Log {name}")
 }
 
+/// The tracker name inside a log-value version's stored text, the inverse of
+/// [`log_value_text`]. The stored text stays English (it is data, and goes
+/// into the export as is); the app shows the version in the user's language
+/// from this name. An archived log-value version has no tracker left to ask,
+/// so the name has to come from its text.
+pub fn log_value_name(text: &str) -> &str {
+    text.strip_prefix("Log ").unwrap_or(text)
+}
+
+#[cfg(test)]
+mod log_value_tests {
+    use super::*;
+
+    #[test]
+    fn the_name_comes_back_out_of_the_text() {
+        assert_eq!(log_value_name(&log_value_text("Weight")), "Weight");
+        assert_eq!(log_value_name("Something else"), "Something else");
+    }
+}
+
 /// What a habit records alongside check-ins, such as "Weight" in "kg".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tracker {

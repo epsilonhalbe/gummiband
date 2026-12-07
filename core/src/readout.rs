@@ -9,6 +9,9 @@ pub struct ReadoutVersion {
     pub text: String,
     /// The version was archived since; the text is still its current one.
     pub archived: bool,
+    /// The log-value version: the app shows it in the user's language
+    /// rather than its stored text.
+    pub log_value: bool,
 }
 
 /// A recorded value with its unit.
@@ -71,6 +74,7 @@ pub fn readout(habit: &Habit, point: &HistoryPoint) -> Readout {
             .map(|v| ReadoutVersion {
                 text: v.text.clone(),
                 archived: v.archived,
+                log_value: v.log_value,
             }),
         value: point.value.map(|value| ReadoutValue {
             value,
@@ -187,7 +191,8 @@ mod tests {
             r.version,
             Some(ReadoutVersion {
                 text: "Step on the scale".into(),
-                archived: false
+                archived: false,
+                log_value: false,
             })
         );
         assert_eq!(
@@ -270,7 +275,8 @@ mod tests {
             r.version,
             Some(ReadoutVersion {
                 text: "Old routine".into(),
-                archived: true
+                archived: true,
+                log_value: false,
             })
         );
     }
