@@ -19,7 +19,7 @@ out_dir="${OUT_DIR:-$root/dist}"
 dx="$(mise where cargo:dioxus-cli)/bin/dx"
 gradle_dir="$root/target/dx/gummiband/release/android/app"
 
-[ -e "$secrets" ] || { echo "$secrets missing; see README, section Release" >&2; exit 1; }
+[ -e "$secrets" ] || { echo "$secrets missing; see README.Agents.md, section Release" >&2; exit 1; }
 
 build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
 
