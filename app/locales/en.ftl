@@ -166,6 +166,7 @@ export-share-title = Gummiband export
 ## Licenses, in the Overview footer. The license texts stay in English.
 
 licenses-link = Licenses
+licenses-own = Gummiband is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version. It comes with no warranty. The source code is at { $url }.
 licenses-intro = Gummiband contains this third-party software. Below are the upstream license texts.
 licenses-other = Gummiband also contains open-source Rust crates, among them Dioxus, sqlx, Fluent, tokio and chrono, under permissive licenses (mostly MIT or Apache-2.0). The full list is in Cargo.lock in the source repository.
 
