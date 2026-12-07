@@ -2067,7 +2067,7 @@ dependencies = [
 
 [[package]]
 name = "gummiband"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "chrono",
  "dioxus",
@@ -2089,7 +2089,7 @@ dependencies = [
 
 [[package]]
 name = "gummiband-core"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "chrono",
  "proptest",
