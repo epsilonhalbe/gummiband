@@ -132,8 +132,8 @@ async fn weigh_in_story<P: Persistence>(h: Habits<P>) -> Habits<P> {
     log(wk(10, 5), Level::Mini, log_weight, Some(99.5), d(10, 8))
         .await
         .unwrap();
-    // W41 is missed.
-    log(wk(10, 19), Level::Plus, plus, Some(95.0), d(10, 20))
+    // W41 is missed. Only the log-value version carries a value (#71).
+    log(wk(10, 19), Level::Plus, plus, None, d(10, 20))
         .await
         .unwrap();
     // W43 done without a value.
@@ -147,7 +147,7 @@ async fn weigh_in_story<P: Persistence>(h: Habits<P>) -> Habits<P> {
         value: Some(90.0),
     });
     h.update_habit(edit, d(11, 2)).await.unwrap();
-    log(wk(11, 2), Level::Elite, elite, Some(91.0), d(11, 3))
+    log(wk(11, 2), Level::Elite, elite, None, d(11, 3))
         .await
         .unwrap();
     // Replace the elite version; the W44 check-in keeps the old id.
@@ -164,7 +164,7 @@ async fn weigh_in_story<P: Persistence>(h: Habits<P>) -> Habits<P> {
     h.update_habit(edit, d(11, 9)).await.unwrap();
     h.archive_version(habit.id, elite).await.unwrap();
     // W45 done, W46 missed, W47 (current) done.
-    log(wk(11, 9), Level::Plus, plus, Some(83.2), d(11, 10))
+    log(wk(11, 9), Level::Plus, plus, None, d(11, 10))
         .await
         .unwrap();
     log(wk(11, 16), Level::Mini, log_weight, Some(82.6), d(11, 21))

@@ -1,7 +1,83 @@
 @import "tailwindcss";
 @source "./app/src";
-/* Only the daisyUI components the UI uses; add names here when you use more. */
+/* Only the daisyUI components the UI uses; add names here when you use more.
+   No built-in theme: the app has exactly one, "gummiband" below, and no dark
+   variant (a dark phone would otherwise switch to daisyUI's dark theme). */
 @plugin "daisyui" {
-  themes: light --default;
-  include: button, badge, card, alert, loading, tab, input, fieldset, textarea, radio, steps, dock;
+  themes: false;
+  include: button, badge, card, alert, loading, tab, input, fieldset, textarea, radio, steps, dock, modal;
+}
+
+/* One hue, cerulean, settled with the habit-card prototype
+   (prototype/habit-card-redesign). Primary is cerulean 600. Missed is the
+   deliberate exception: an off-palette red-orange so a missed period sticks
+   out wherever it is drawn. */
+@plugin "daisyui/theme" {
+  name: "gummiband";
+  default: true;
+  prefersdark: false;
+  color-scheme: light;
+  --color-base-100: #ffffff;
+  --color-base-200: #f5f9fb;
+  --color-base-300: #dee7ec;
+  --color-base-content: #13222a;
+  --color-primary: #1f6f94;
+  --color-primary-content: #ffffff;
+  --color-secondary: #185873;
+  --color-secondary-content: #ffffff;
+  --color-accent: #0c2e3d;
+  --color-accent-content: #ffffff;
+  --color-neutral: #13222a;
+  --color-neutral-content: #ffffff;
+  --color-info: #4a9cc0;
+  --color-info-content: #0c2e3d;
+  --color-success: #185873;
+  --color-success-content: #ffffff;
+  --color-warning: #efc66b;
+  --color-warning-content: #7a4d00;
+  --color-error: #e0592a;
+  --color-error-content: #ffffff;
+  --radius-selector: 1rem;
+  --radius-field: 0.625rem;
+  --radius-box: 0.875rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+/* Named colours for what daisyUI has no role for. `static` emits every
+   variable, so inline styles and SVG attributes can use them too, such as
+   `var(--color-missed)` in the charts. */
+@theme static {
+  --color-cerulean-50: #e8f4f9;
+  --color-cerulean-100: #d0e8f2;
+  --color-cerulean-200: #a3cfe3;
+  --color-cerulean-400: #4a9cc0;
+  --color-cerulean-600: #1f6f94;
+  --color-cerulean-700: #185873;
+  --color-cerulean-900: #0c2e3d;
+  --color-ink: #13222a;
+  --color-muted: #5c6d75;
+  --color-line: #dee7ec;
+  --color-ground: #f5f9fb;
+  /* A missed period: the cross, and the strip cell's tint (13 % over white)
+     and edge (40 % over white). */
+  --color-missed: #e0592a;
+  --color-missed-tint: #fbe9e3;
+  --color-missed-edge: #f3bdaa;
+  /* A habit card's streak health: at risk (amber) and broken (red-orange). */
+  --color-risk: #ffe6a8;
+  --color-risk-line: #efc66b;
+  --color-risk-ink: #7a4d00;
+  --color-broken: #f9d3c3;
+  --color-broken-line: #f0b49c;
+}
+
+/* The page ground and ink; cards sit on it in white (base-100). Set here
+   because the `include` list above leaves out daisyUI's root colours. */
+:root {
+  background-color: var(--color-base-200);
+  color: var(--color-base-content);
 }

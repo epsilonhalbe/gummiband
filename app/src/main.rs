@@ -3,13 +3,15 @@ use std::rc::Rc;
 use chrono::NaiveDate;
 use dioxus::prelude::*;
 use gummiband_core::{
-    Cadence, Cell, Habit, HabitWindow, Habits, Period, PeriodState, Status, WINDOW_PAST,
+    Cadence, Cell, Habit, HabitWindow, Habits, Period, PeriodState, Status, Streak, WINDOW_PAST,
 };
 
 #[cfg(target_os = "android")]
 mod back;
 mod check_in;
+mod confirm;
 mod db;
+mod icon;
 mod labels;
 mod marker;
 mod streak;
@@ -21,7 +23,10 @@ mod overview;
 mod progress;
 mod readout;
 
+use confirm::{ConfirmEnd, End};
 use db::SqlitePersistence;
+use icon::{Icon, IconKind};
+use streak::Health;
 use wizard::HabitWizard;
 
 const TABS: [(Cadence, &str); 3] = [
@@ -211,7 +216,7 @@ fn EndedRow(store: Store, habit: Habit, on_change: EventHandler<()>) -> Element 
                 span { class: "ml-2 text-sm opacity-60", "{label}" }
             }
             button {
-                class: "btn btn-sm",
+                class: "btn btn-sm border-base-300 bg-base-100",
                 aria_label: "Reactivate {habit.title}",
                 onclick: move |_| {
                     let habits = store.0.clone();
@@ -244,36 +249,94 @@ fn HabitCard(
              ?.scrollIntoView({{inline:'center',block:'nearest'}})"
         ));
     });
+    // The streak over the whole history, read again whenever the cells
+    // change, which is when a check-in did.
+    let habit_id = window.habit.id;
+    let streak_store = store.clone();
+    let streak = use_resource(use_reactive!(|(window)| {
+        let habits = streak_store.0.clone();
+        async move {
+            let _ = window;
+            habits.streak(habit_id, today()).await.ok()
+        }
+    }));
+    let live = Frozen {
+        cells: window.cells.clone(),
+        streak: streak().flatten(),
+    };
+    // While the check-in panel is open the card keeps what it showed when the
+    // panel opened; see `Frozen`.
+    let mut frozen = use_signal(|| None::<Frozen>);
+    let Frozen { cells, streak } = frozen().unwrap_or_else(|| live.clone());
+    let health = streak.map_or(Health::Steady, Health::of);
+    let edge = health.edge();
     let habit = window.habit.clone();
+    // Achieved or Abandon tapped: the confirm is open.
+    let mut ending = use_signal(|| None::<End>);
+    let mut end_error = use_signal(|| None::<String>);
+    // Tapping a day opens its check-in, tapping it again closes it.
+    let toggle = use_callback(move |p: Period| {
+        if selected() == Some(p) {
+            selected.set(None);
+            frozen.set(None);
+        } else {
+            selected.set(Some(p));
+            frozen.set(Some(live.clone()));
+        }
+    });
+    // A clear shows at once: freeze again on the state just stored. Read from
+    // the facade rather than the props, which may not have caught up yet.
+    let cadence = window.habit.cadence;
+    let refreeze = {
+        let store = store.clone();
+        move |_| {
+            let habits = store.0.clone();
+            spawn(async move {
+                let streak = habits.streak(habit_id, today()).await.ok();
+                let cells = habits.window(cadence, today()).await.ok().and_then(|all| {
+                    all.into_iter()
+                        .find(|w| w.habit.id == habit_id)
+                        .map(|w| w.cells)
+                });
+                // The panel may have closed meanwhile; then nothing is frozen.
+                if let (Some(cells), true) = (cells, selected.peek().is_some()) {
+                    frozen.set(Some(Frozen { cells, streak }));
+                }
+            });
+        }
+    };
     rsx! {
-        div { class: "card card-border bg-base-100 mb-4",
-            div { class: "card-body p-4",
-                div { class: "flex items-center justify-between",
-                    h2 { class: "card-title",
+        div { class: "card border mb-4 {health.card()}",
+            div { class: "card-body gap-2.5 p-4",
+                div { class: "flex items-center justify-between gap-2",
+                    h2 { class: "card-title min-w-0",
                         "{window.habit.title}"
-                        streak::StreakBadge {
-                            store: store.clone(),
-                            habit: window.habit.id,
-                            cells: window.cells.clone(),
+                        if let Some(s) = streak {
+                            streak::StreakView { streak: s }
                         }
                     }
                     button {
-                        class: "btn btn-ghost btn-sm",
+                        class: "btn btn-ghost btn-sm text-cerulean-700",
                         aria_label: "Edit habit",
                         onclick: move |_| on_edit.call(habit.clone()),
                         "Edit"
                     }
                 }
-                div { id: "{strip_id}", class: "flex gap-1 overflow-x-auto pb-1",
-                    for (i , cell) in window.cells.iter().enumerate() {
+                // Its own white box, so the cells stay readable on a tinted card.
+                div {
+                    id: "{strip_id}",
+                    class: "flex gap-1 overflow-x-auto rounded-xl border bg-base-100 px-1 py-2 {edge}",
+                    for (i , cell) in cells.iter().enumerate() {
                         CellView {
                             key: "{cell.period.key()}",
                             cell: cell.clone(),
                             is_today: i as i64 == WINDOW_PAST,
-                            on_select: move |p: Period| selected.set(if selected() == Some(p) { None } else { Some(p) }),
+                            open: selected() == Some(cell.period),
+                            on_select: move |p: Period| toggle.call(p),
                         }
                     }
                 }
+                // The panel itself always works on the live cell.
                 if let Some(cell) = selected().and_then(|p| window.cells.iter().find(|c| c.period == p)) {
                     check_in::CheckInPanel {
                         // A fresh panel (and working value) per period.
@@ -281,24 +344,89 @@ fn HabitCard(
                         store: store.clone(),
                         habit: window.habit.clone(),
                         cell: cell.clone(),
+                        edge,
+                        on_clear: refreeze,
                         on_change: move |_| on_change.call(()),
-                        on_close: move |_| selected.set(None),
+                        on_close: move |_| {
+                            selected.set(None);
+                            frozen.set(None);
+                        },
                     }
+                }
+                if let Some(e) = end_error() {
+                    div { class: "alert alert-error py-1", role: "alert", "{e}" }
+                }
+                // Quiet on purpose: ending a habit is rare, so it sits at the
+                // foot in white rather than next to the title.
+                div { class: "flex justify-end gap-1",
+                    button {
+                        class: "btn btn-sm border bg-base-100 font-semibold text-cerulean-700 {edge}",
+                        id: "achieve",
+                        onclick: move |_| ending.set(Some(End::Achieved)),
+                        Icon { kind: IconKind::Check }
+                        "Achieved"
+                    }
+                    button {
+                        class: "btn btn-sm border bg-base-100 font-semibold text-cerulean-700 {edge}",
+                        id: "abandon",
+                        onclick: move |_| ending.set(Some(End::Abandoned)),
+                        Icon { kind: IconKind::Cross, class: "text-missed" }
+                        "Abandon"
+                    }
+                }
+            }
+            if let Some(end) = ending() {
+                ConfirmEnd {
+                    title: window.habit.title.clone(),
+                    end,
+                    on_cancel: move |_| ending.set(None),
+                    on_confirm: {
+                        let store = store.clone();
+                        move |_| {
+                            // Close first, so a second tap cannot end it twice.
+                            ending.set(None);
+                            let habits = store.0.clone();
+                            spawn(async move {
+                                match habits.set_status(habit_id, end.status(), today()).await {
+                                    Ok(_) => on_change.call(()),
+                                    Err(e) => end_error.set(Some(e.to_string())),
+                                }
+                            });
+                        }
+                    },
                 }
             }
         }
     }
 }
 
+/// What a habit card shows while its check-in panel is open: the strip and
+/// the streak as they were when the panel opened. Every tap in the panel
+/// saves at once, so without this the tint, the badge and the day's box would
+/// flicker through each intermediate pick (say amber, then plain, then
+/// amber again while trying levels). They catch up when the panel closes,
+/// with Done or by tapping the day again. A clear is the exception and
+/// shows at once (`refreeze`): it is a deliberate undo, not a pick on the
+/// way to one.
+#[derive(Clone, PartialEq)]
+struct Frozen {
+    cells: Vec<Cell>,
+    streak: Option<Streak>,
+}
+
+/// One period of the strip. `open` marks the cell whose check-in is open
+/// below the strip with a halo, so it is clear which day is being edited.
 #[component]
-fn CellView(cell: Cell, is_today: bool, on_select: EventHandler<Period>) -> Element {
+fn CellView(cell: Cell, is_today: bool, open: bool, on_select: EventHandler<Period>) -> Element {
     let (top, bottom) = labels::cell_labels(cell.period);
     let kind = marker::MarkerKind::of_state(cell.state);
-    let tone = tone(cell.state);
-    let ring = if is_today {
-        "border-primary border-2"
+    let tone = kind.tone();
+    let frame = cell_frame(cell.state, is_today);
+    let halo = if open {
+        "box-shadow: 0 0 0 3px var(--color-cerulean-200);"
     } else {
-        "border-base-300"
+        // Explicit, not empty: an emptied style left the halo on screen.
+        "box-shadow: none;"
     };
     rsx! {
         div {
@@ -306,21 +434,54 @@ fn CellView(cell: Cell, is_today: bool, on_select: EventHandler<Period>) -> Elem
             id: "cell-{cell.period.key()}",
             onclick: move |_| on_select.call(cell.period),
             "data-today": is_today.then_some("true"),
-            span { class: "text-xs opacity-60", "{top}" }
+            span { class: "text-xs text-muted", "{top}" }
             span { class: "whitespace-nowrap text-xs", "{bottom}" }
-            div { class: "mt-1 flex h-9 w-9 items-center justify-center rounded border text-lg {ring} {tone}",
+            div {
+                class: "mt-1 flex h-9 w-9 items-center justify-center rounded-lg border text-lg {frame} {tone}",
+                style: "{halo}",
                 marker::Marker { kind, label: kind.name() }
             }
         }
     }
 }
 
-/// Text tone of a cell's marker.
-fn tone(state: PeriodState) -> &'static str {
-    match state {
-        PeriodState::Done(_) => "text-success",
-        PeriodState::Missed => "text-error",
-        PeriodState::Pending => "",
-        PeriodState::Future | PeriodState::Gap => "opacity-40",
+/// Background and border of a strip cell's box. A done period sits on the
+/// palest cerulean and a missed one on a tint of the missed red-orange, so the
+/// two read at a glance even before the symbol; the rest stay white. Today's
+/// thick primary border wins over the state's border colour.
+fn cell_frame(state: PeriodState, is_today: bool) -> &'static str {
+    match (state, is_today) {
+        (PeriodState::Done(_), false) => "bg-cerulean-50 border-cerulean-200",
+        (PeriodState::Done(_), true) => "bg-cerulean-50 border-2 border-primary",
+        (PeriodState::Missed, false) => "bg-missed-tint border-missed-edge",
+        (PeriodState::Missed, true) => "bg-missed-tint border-2 border-primary",
+        (_, false) => "bg-base-100 border-base-300",
+        (_, true) => "bg-base-100 border-2 border-primary",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gummiband_core::Level;
+
+    #[test]
+    fn today_keeps_its_ring_whatever_the_state() {
+        for state in [
+            PeriodState::Done(Level::Plus),
+            PeriodState::Missed,
+            PeriodState::Pending,
+        ] {
+            let frame = cell_frame(state, true);
+            assert!(frame.contains("border-2 border-primary"), "{state:?}");
+            assert!(!cell_frame(state, false).contains("border-primary"));
+        }
+    }
+
+    #[test]
+    fn done_and_missed_cells_are_tinted_apart() {
+        assert!(cell_frame(PeriodState::Done(Level::Mini), false).contains("bg-cerulean-50"));
+        assert!(cell_frame(PeriodState::Missed, false).contains("bg-missed-tint"));
+        assert!(cell_frame(PeriodState::Future, false).contains("bg-base-100"));
     }
 }

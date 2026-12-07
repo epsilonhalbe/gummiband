@@ -174,7 +174,8 @@ mod tests {
             all[0].streak,
             Streak {
                 count: 3,
-                at_risk: false
+                at_risk: false,
+                broken: false
             }
         );
         assert_eq!(all[0].points[2].version, Some(mini));

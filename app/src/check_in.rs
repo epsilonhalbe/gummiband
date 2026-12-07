@@ -1,10 +1,17 @@
 //! Inline check-in panel shown under a habit card when a cell is tapped.
 //! Every tap saves straight away; Done only closes the panel.
+//!
+//! Layout, top to bottom: the Mini, Plus and Elite chips with a narrow ✕
+//! that clears the check-in; the picked level's versions as one list, one row
+//! each; the target; Done. The value stepper lives inside the log-value
+//! version's row, so a value is only ever recorded with that version.
 
 use dioxus::prelude::*;
 use gummiband_core::{Cell, CheckInError, Habit, Level, PeriodState, VersionId};
 
+use crate::icon::{Icon, IconKind};
 use crate::labels::{target_since, target_text};
+use crate::marker::{Marker, MarkerKind};
 use crate::{Store, today};
 
 /// How far the value stepper moves per tap.
@@ -40,7 +47,40 @@ fn step(value: Option<f64>, by: f64) -> Option<f64> {
     value.map(|v| v + by)
 }
 
+/// The value a check-in with a version stores. Only the log-value version
+/// carries one: it is the only row with a value field, so a value typed
+/// there must not ride along when the user moves the check-in to another
+/// version. The panel keeps the typed value meanwhile, so moving back to the
+/// log-value version restores it.
+fn carried_value(log_value: bool, value: Option<f64>) -> Option<f64> {
+    if log_value { value } else { None }
+}
+
 /// What tapping a level chip does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LevelTap {
+    /// The chip is the saved level: clear the check-in, as the ✕ does.
+    Clear,
+    /// The chip is open but nothing is saved at it (the log-value version
+    /// waiting for a value): close it again, saving nothing.
+    Close,
+    /// Any other chip: open it and pick its version.
+    Open,
+}
+
+/// The chips toggle. `saved` is the level of the stored check-in, `open`
+/// the level whose versions are showing.
+fn level_tap(saved: Option<Level>, open: Option<Level>, tapped: Level) -> LevelTap {
+    if saved == Some(tapped) {
+        LevelTap::Clear
+    } else if open == Some(tapped) {
+        LevelTap::Close
+    } else {
+        LevelTap::Open
+    }
+}
+
+/// What opening a level chip does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pick {
     /// Save a check-in with this version.
@@ -80,14 +120,18 @@ fn label(level: Level) -> &'static str {
     }
 }
 
-/// The panel for one cell of one habit. `on_change` fires after each save;
-/// `on_close` after Done.
+/// The panel for one cell of one habit. `on_change` fires after each save
+/// and clear, `on_clear` after a clear only, `on_close` after Done. `edge` is
+/// the border colour: the card's streak tint, as the panel is a white box on
+/// the card.
 #[component]
 pub fn CheckInPanel(
     store: Store,
     habit: Habit,
     cell: Cell,
+    edge: &'static str,
     on_change: EventHandler<()>,
+    on_clear: EventHandler<()>,
     on_close: EventHandler<()>,
 ) -> Element {
     let mut error = use_signal(|| None::<String>);
@@ -99,7 +143,7 @@ pub fn CheckInPanel(
     };
     if let Some(why) = refusal {
         return rsx! {
-            div { class: "alert alert-warning mt-2 flex justify-between", id: "check-in-panel",
+            div { class: "alert alert-warning flex justify-between", id: "check-in-panel",
                 span { "{why}" }
                 button { class: "btn btn-sm", onclick: move |_| on_close.call(()), "Close" }
             }
@@ -110,17 +154,21 @@ pub fn CheckInPanel(
         PeriodState::Done(l) => Some(l),
         _ => None,
     };
-    // Level whose versions are shown: the saved one, else the one just tapped.
+    // The level and version of the stored check-in, kept here rather than
+    // read from the cell: a tap saves at once, and the next tap must already
+    // see it (the chips toggle on it) before the card has read it back.
+    let saved = use_signal(|| done_level.zip(cell.version));
+    // The level whose versions show: the one just tapped, else the saved one.
     let mut shown = use_signal(|| done_level);
-    let level = shown().or(done_level);
+    let level = shown().or(saved().map(|(l, _)| l));
 
     // The working value: taps update it at once, so quick taps on - and +
     // build on each other instead of on the last saved prop.
     let working = use_signal(|| cell.value);
     // The chosen version, ahead of the saved one: a picked log-value version
     // waits here for its value.
-    let chosen = use_signal(|| cell.version);
-    let nonce = use_signal(|| 0u32);
+    let mut chosen = use_signal(|| cell.version);
+    let mut nonce = use_signal(|| 0u32);
     let value = working();
     let log_id = habit.versions.iter().find(|v| v.log_value).map(|v| v.id);
     let is_log = move |id: VersionId| log_id == Some(id);
@@ -133,22 +181,27 @@ pub fn CheckInPanel(
         let habit_id = habit.id;
         let period = cell.period;
         move |level: Level, version, value: Option<f64>| {
+            // Signals are Copy: local copies keep this closure `Fn`.
+            let (mut error, mut nonce, mut working) = (error, nonce, working);
+            let (mut chosen, mut shown, mut saved) = (chosen, shown, saved);
+            let log_value = is_log(version);
             // The log-value version is the value: it cannot go without one.
-            if value.is_none() && is_log(version) {
-                let mut e = error;
-                e.set(Some(format!("Enter your {log_name} to check in.")));
-                let mut n = nonce;
-                n += 1;
+            if log_value && value.is_none() {
+                error.set(Some(format!("Enter your {log_name} to check in.")));
+                nonce += 1;
                 return;
             }
-            let mut w = working;
-            w.set(value);
-            let mut c = chosen;
-            c.set(Some(version));
+            if log_value {
+                working.set(value);
+            }
+            chosen.set(Some(version));
+            shown.set(Some(level));
+            saved.set(Some((level, version)));
+            let stored = carried_value(log_value, value);
             let habits = store.0.clone();
             spawn(async move {
                 match habits
-                    .check_in_valued(habit_id, period, level, version, value, today())
+                    .check_in_valued(habit_id, period, level, version, stored, today())
                     .await
                 {
                     Ok(_) => {
@@ -160,22 +213,30 @@ pub fn CheckInPanel(
             });
         }
     };
+    // Clear applies at once, from the ✕ or from tapping the saved level.
     let clear = {
         let store = store.clone();
         let habit_id = habit.id;
         let period = cell.period;
-        move |_| {
-            let habits = store.0.clone();
+        move || {
+            let (mut error, mut working) = (error, working);
+            let (mut chosen, mut shown, mut saved) = (chosen, shown, saved);
+            let had_check_in = saved().is_some();
             shown.set(None);
-            let mut w = working;
-            w.set(None);
-            let mut c = chosen;
-            c.set(None);
+            saved.set(None);
+            working.set(None);
+            chosen.set(None);
+            error.set(None);
+            if !had_check_in {
+                // Only a level was open; nothing is stored to clear.
+                return;
+            }
+            let habits = store.0.clone();
             spawn(async move {
                 match habits.clear(habit_id, period, today()).await {
                     Ok(()) => {
-                        error.set(None);
                         on_change.call(());
+                        on_clear.call(());
                     }
                     Err(e) => error.set(Some(e.to_string())),
                 }
@@ -184,145 +245,191 @@ pub fn CheckInPanel(
     };
 
     let date = crate::labels::panel_title(cell.period);
+    // An archived version shows only where it is already chosen.
+    let rows: Vec<_> = level
+        .map(|l| {
+            habit
+                .versions
+                .iter()
+                .filter(|v| v.level == l && (!v.archived || cell.version == Some(v.id)))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
 
     rsx! {
-        div { class: "mt-2 flex flex-col gap-2 rounded border border-base-300 p-2", id: "check-in-panel",
-            div { class: "text-sm opacity-70", "{date}" }
-            div { class: "grid grid-cols-3 gap-2",
+        div { class: "flex flex-col gap-2.5 rounded-xl border bg-base-100 p-3 {edge}", id: "check-in-panel",
+            div { class: "text-sm text-muted", "{date}" }
+            div { class: "grid grid-cols-[1fr_1fr_1fr_2.75rem] gap-1.5",
                 for l in Level::ALL {
                     button {
                         key: "{l.as_str()}",
                         id: "level-{l.as_str()}",
-                        class: if level == Some(l) { "btn btn-sm btn-primary w-full" } else { "btn btn-sm w-full" },
+                        class: if level == Some(l) { "btn btn-sm btn-primary w-full" } else { "btn btn-sm w-full bg-base-100 text-cerulean-900" },
+                        aria_pressed: level == Some(l),
                         onclick: {
                             let save = save.clone();
+                            let clear = clear.clone();
                             let habit = habit.clone();
-                            move |_| {
-                                shown.set(Some(l));
-                                // Tapping the saved level changes nothing; its version
-                                // may be archived and could not be saved again.
-                                if done_level == Some(l) {
-                                    return;
+                            move |_| match level_tap(saved().map(|(l, _)| l), level, l) {
+                                LevelTap::Clear => clear(),
+                                LevelTap::Close => {
+                                    shown.set(None);
+                                    chosen.set(saved().map(|(_, v)| v));
+                                    error.set(None);
                                 }
-                                match pick(&habit, l, value) {
-                                    Pick::Save(v) => save(l, v, value),
-                                    Pick::AwaitValue(v) => {
-                                        let mut c = chosen;
-                                        c.set(Some(v));
+                                LevelTap::Open => {
+                                    shown.set(Some(l));
+                                    error.set(None);
+                                    match pick(&habit, l, value) {
+                                        Pick::Save(v) => save(l, v, value),
+                                        Pick::AwaitValue(v) => chosen.set(Some(v)),
+                                        Pick::Nothing => chosen.set(None),
                                     }
-                                    Pick::Nothing => {}
                                 }
                             }
                         },
-                        crate::marker::Marker { kind: crate::marker::MarkerKind::of_level(l), label: l.as_str(), decorative: true }
+                        // Shaded by level, except on the picked chip: white on primary.
+                        Marker {
+                            kind: MarkerKind::of_level(l),
+                            label: l.as_str(),
+                            decorative: true,
+                            class: if level == Some(l) { "" } else { MarkerKind::of_level(l).tone() },
+                        }
                         "{label(l)}"
                     }
                 }
+                button {
+                    id: "clear",
+                    class: "btn btn-sm w-full bg-base-100 px-0 disabled:border-base-300! disabled:bg-base-100! disabled:opacity-40",
+                    aria_label: "Clear check-in",
+                    disabled: level.is_none(),
+                    onclick: {
+                        let clear = clear.clone();
+                        move |_| clear()
+                    },
+                    Icon { kind: IconKind::Cross, class: "text-missed" }
+                }
             }
-            if let Some(l) = level {
-                div { class: "flex flex-wrap gap-2",
-                    // An archived version shows only where it is already chosen.
-                    for v in habit.versions.iter().filter(|v| v.level == l && (!v.archived || cell.version == Some(v.id))) {
-                        button {
+            if !rows.is_empty() {
+                div {
+                    id: "versions",
+                    class: "divide-y divide-base-300 overflow-hidden rounded-lg border border-base-300",
+                    for v in rows {
+                        div {
                             key: "{v.id.0}",
-                            id: "version-{v.id.0}",
-                            disabled: v.archived,
-                            class: if v.archived { "btn btn-sm btn-secondary opacity-50" } else if chosen() == Some(v.id) { "btn btn-sm btn-secondary" } else { "btn btn-sm btn-outline" },
-                            onclick: {
-                                let save = save.clone();
-                                let id = v.id;
-                                let log_value = v.log_value;
-                                move |_| {
-                                    if log_value && value.is_none() {
-                                        // Picked, not saved: the value stepper below is the check-in.
-                                        let mut c = chosen;
-                                        c.set(Some(id));
-                                        error.set(None);
-                                    } else {
-                                        save(l, id, value)
+                            class: if chosen() == Some(v.id) { "bg-cerulean-50 font-semibold text-cerulean-700" } else { "bg-base-100" },
+                            button {
+                                id: "version-{v.id.0}",
+                                class: "flex w-full items-center gap-2.5 px-3 py-3 text-left disabled:opacity-50",
+                                disabled: v.archived,
+                                aria_pressed: chosen() == Some(v.id),
+                                onclick: {
+                                    let save = save.clone();
+                                    let (id, level, log_value) = (v.id, v.level, v.log_value);
+                                    move |_| {
+                                        if log_value && value.is_none() {
+                                            // Picked, not saved: the value field in this row is the check-in.
+                                            chosen.set(Some(id));
+                                            error.set(None);
+                                        } else {
+                                            save(level, id, value)
+                                        }
+                                    }
+                                },
+                                span { class: "min-w-0 flex-1", "{v.text}" }
+                                if v.log_value {
+                                    span { class: "rounded-full bg-cerulean-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-cerulean-700",
+                                        "tracker"
                                     }
                                 }
-                            },
-                            "{v.text}"
+                                span { class: "flex w-[1.15em] shrink-0 text-cerulean-600",
+                                    if chosen() == Some(v.id) {
+                                        Icon { kind: IconKind::Check }
+                                    }
+                                }
+                            }
+                            if let (true, true, Some(tracker)) = (chosen() == Some(v.id), v.log_value, &habit.tracker) {
+                                div { class: "mx-3 mb-3 border-t border-cerulean-200 pt-2.5 font-normal text-base-content",
+                                    div { class: "flex items-center gap-2", id: "value-stepper",
+                                        button {
+                                            class: "btn btn-sm btn-square bg-base-100",
+                                            id: "value-dec",
+                                            aria_label: "Less",
+                                            disabled: value.is_none(),
+                                            onclick: {
+                                                let save = save.clone();
+                                                let (id, level) = (v.id, v.level);
+                                                move |_| {
+                                                    if let Some(n) = step(value, -STEP) {
+                                                        save(level, id, Some(n))
+                                                    }
+                                                }
+                                            },
+                                            "−"
+                                        }
+                                        input {
+                                            id: "value-input",
+                                            class: "input input-sm min-w-0 flex-1 text-center",
+                                            aria_label: "{tracker.name}",
+                                            placeholder: "{tracker.name}",
+                                            // Text, not number: a number field reports "82,6" as empty.
+                                            r#type: "text",
+                                            inputmode: "decimal",
+                                            // Re-keyed on the saved value so a tap refreshes the field.
+                                            key: "{value:?}-{nonce}",
+                                            value: value.map_or(String::new(), |v| v.to_string()),
+                                            onchange: {
+                                                let save = save.clone();
+                                                let (id, level) = (v.id, v.level);
+                                                move |e: FormEvent| match parse_value(&e.value()) {
+                                                    ValueInput::Number(n) => save(level, id, Some(n)),
+                                                    ValueInput::Clear => save(level, id, None),
+                                                    ValueInput::Invalid => {
+                                                        error.set(Some("Enter a number, such as 82.6.".into()));
+                                                        // Re-key the field so it shows the stored value again.
+                                                        nonce += 1;
+                                                    }
+                                                }
+                                            },
+                                        }
+                                        button {
+                                            class: "btn btn-sm btn-square bg-base-100",
+                                            id: "value-inc",
+                                            aria_label: "More",
+                                            disabled: value.is_none(),
+                                            onclick: {
+                                                let save = save.clone();
+                                                let (id, level) = (v.id, v.level);
+                                                move |_| {
+                                                    if let Some(n) = step(value, STEP) {
+                                                        save(level, id, Some(n))
+                                                    }
+                                                }
+                                            },
+                                            "+"
+                                        }
+                                        span { class: "text-sm text-muted", "{tracker.unit}" }
+                                    }
+                                    if value.is_none() {
+                                        p { class: "mt-1.5 text-sm text-muted", id: "log-value-hint",
+                                            "Enter your {tracker.name} to check in."
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-            if let (Some(tracker), Some(version)) = (&habit.tracker, chosen()) {
-                if is_log(version) && value.is_none() {
-                    p { class: "text-sm", id: "log-value-hint",
-                        "Enter your {tracker.name} to check in."
-                    }
-                }
-            }
-            if let (Some(tracker), Some((level, version))) = (
-                &habit.tracker,
-                chosen().and_then(|id| habit.versions.iter().find(|v| v.id == id)).map(|v| (v.level, v.id)),
-            ) {
-                div { class: "flex items-center gap-2", id: "value-stepper",
-                    span { class: "text-sm", "{tracker.name}" }
-                    button {
-                        class: "btn btn-sm btn-square",
-                        id: "value-dec",
-                        disabled: value.is_none(),
-                        onclick: {
-                            let save = save.clone();
-                            move |_| {
-                                if let Some(v) = step(value, -STEP) {
-                                    save(level, version, Some(v))
-                                }
-                            }
-                        },
-                        "-"
-                    }
-                    input {
-                        id: "value-input",
-                        class: "input input-sm w-24 text-center",
-                        // Text, not number: a number field reports "82,6" as empty.
-                        r#type: "text",
-                        inputmode: "decimal",
-                        // Re-keyed on the saved value so a tap refreshes the field.
-                        key: "{value:?}-{nonce}",
-                        value: value.map_or(String::new(), |v| v.to_string()),
-                        onchange: {
-                            let save = save.clone();
-                            move |e| match parse_value(&e.value()) {
-                                ValueInput::Number(n) => save(level, version, Some(n)),
-                                ValueInput::Clear => save(level, version, None),
-                                ValueInput::Invalid => {
-                                    error.set(Some("Enter a number, such as 82.6.".into()));
-                                    // Re-key the field so it shows the stored value again.
-                                    let mut n = nonce;
-                                    n += 1;
-                                }
-                            }
-                        },
-                    }
-                    button {
-                        class: "btn btn-sm btn-square",
-                        id: "value-inc",
-                        disabled: value.is_none(),
-                        onclick: {
-                            let save = save.clone();
-                            move |_| {
-                                if let Some(v) = step(value, STEP) {
-                                    save(level, version, Some(v))
-                                }
-                            }
-                        },
-                        "+"
-                    }
-                    span { class: "text-sm opacity-70", "{tracker.unit}" }
-                }
-            }
             if let (Some(tracker), Some(target)) = (&habit.tracker, cell.target) {
                 div { class: "flex items-center gap-2 text-sm", id: "target",
-                    span { class: "opacity-70",
+                    span { class: "text-muted",
                         "Target {target_text(&target, &tracker.unit)} {target_since(&target)}"
                     }
                     match cell.hit {
                         Some(true) => rsx! {
-                            span { class: "badge badge-success", id: "target-hit", "target hit" }
+                            span { class: "badge border-0 bg-cerulean-100 text-cerulean-900", id: "target-hit", "target hit" }
                         },
                         Some(false) => rsx! {
                             span { class: "badge badge-ghost", id: "target-missed", "not hit" }
@@ -334,13 +441,16 @@ pub fn CheckInPanel(
             if let Some(e) = error() {
                 div { class: "alert alert-error py-1", "{e}" }
             }
-            div { class: "flex justify-end gap-2",
-                button { class: "btn btn-sm", id: "clear", onclick: clear, "Clear" }
-                button {
-                    class: "btn btn-sm btn-primary",
-                    id: "done",
-                    onclick: move |_| on_close.call(()),
-                    "Done"
+            // With no level picked there is nothing to finish: tapping the day
+            // again closes the panel.
+            if level.is_some() {
+                div { class: "flex justify-end",
+                    button {
+                        class: "btn btn-sm btn-primary",
+                        id: "done",
+                        onclick: move |_| on_close.call(()),
+                        "Done"
+                    }
                 }
             }
         }
@@ -453,5 +563,57 @@ mod tests {
         for raw in ["abc", "8 2", "82,6,1", "--", "NaN", "inf"] {
             assert_eq!(parse_value(raw), ValueInput::Invalid, "{raw:?}");
         }
+    }
+
+    #[test]
+    fn tapping_the_saved_level_again_clears_it() {
+        assert_eq!(
+            level_tap(Some(Level::Plus), Some(Level::Plus), Level::Plus),
+            LevelTap::Clear
+        );
+        // Also while another level's versions are showing.
+        assert_eq!(
+            level_tap(Some(Level::Plus), Some(Level::Mini), Level::Plus),
+            LevelTap::Clear
+        );
+    }
+
+    #[test]
+    fn tapping_a_level_that_is_only_open_closes_it() {
+        // The log-value mini waiting for its value: nothing saved yet.
+        assert_eq!(
+            level_tap(None, Some(Level::Mini), Level::Mini),
+            LevelTap::Close
+        );
+        assert_eq!(
+            level_tap(Some(Level::Elite), Some(Level::Mini), Level::Mini),
+            LevelTap::Close
+        );
+    }
+
+    #[test]
+    fn tapping_any_other_level_opens_it() {
+        assert_eq!(level_tap(None, None, Level::Mini), LevelTap::Open);
+        assert_eq!(
+            level_tap(Some(Level::Mini), Some(Level::Mini), Level::Elite),
+            LevelTap::Open
+        );
+    }
+
+    #[test]
+    fn only_the_log_value_version_carries_a_value() {
+        assert_eq!(carried_value(true, Some(80.5)), Some(80.5));
+        assert_eq!(carried_value(false, Some(80.5)), None);
+        assert_eq!(carried_value(false, None), None);
+    }
+
+    #[test]
+    fn with_a_value_other_levels_still_pick_their_first_version() {
+        let h = habit(vec![
+            v(1, Level::Mini, true, false),
+            v(2, Level::Plus, false, false),
+        ]);
+        // The plus version is saved; `carried_value` then leaves the value off.
+        assert_eq!(pick(&h, Level::Plus, Some(80.0)), Pick::Save(id(2)));
     }
 }
