@@ -36,17 +36,58 @@ impl FormField {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Which rule a form field broke. Language-free on purpose: the app turns
+/// it (with the field, for the level) into text in the user's language;
+/// `Display` on [`FormError`] keeps an English message for logs and tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormRule {
+    /// The title is blank.
+    TitleMissing,
+    /// An existing habit's cadence was changed.
+    CadenceFixed,
+    /// The tracker has no name.
+    TrackerNameMissing,
+    /// The tracker has no unit.
+    TrackerUnitMissing,
+    /// A target was set on a habit without a tracker.
+    TargetNeedsTracker,
+    /// The target value is not a number.
+    TargetNeedsNumber,
+    /// An existing version of the field's level was emptied.
+    VersionNeedsText,
+    /// The field's level has no version left.
+    VersionMissing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FormError {
     pub field: FormField,
-    pub message: String,
+    pub rule: FormRule,
 }
 
 impl FormError {
-    pub fn new(field: FormField, message: impl Into<String>) -> FormError {
-        FormError {
-            field,
-            message: message.into(),
+    pub fn new(field: FormField, rule: FormRule) -> FormError {
+        FormError { field, rule }
+    }
+}
+
+impl std::fmt::Display for FormError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let level = match self.field {
+            FormField::Versions(level) => level.as_str(),
+            _ => "",
+        };
+        match self.rule {
+            FormRule::TitleMissing => f.write_str("A habit needs a title."),
+            FormRule::CadenceFixed => {
+                f.write_str("The cadence of an existing habit cannot be changed.")
+            }
+            FormRule::TrackerNameMissing => f.write_str("A tracker needs a name."),
+            FormRule::TrackerUnitMissing => f.write_str("A tracker needs a unit."),
+            FormRule::TargetNeedsTracker => f.write_str("A target needs a tracker."),
+            FormRule::TargetNeedsNumber => f.write_str("A target needs a number."),
+            FormRule::VersionNeedsText => write!(f, "A {level} version needs text."),
+            FormRule::VersionMissing => write!(f, "Add at least one {level} version."),
         }
     }
 }
@@ -61,7 +102,13 @@ mod tests {
     use super::*;
 
     fn err(field: FormField) -> FormError {
-        FormError::new(field, "x")
+        FormError::new(field, FormRule::TitleMissing)
+    }
+
+    #[test]
+    fn the_english_message_names_the_level() {
+        let e = FormError::new(FormField::Versions(Level::Plus), FormRule::VersionMissing);
+        assert_eq!(e.to_string(), "Add at least one plus version.");
     }
 
     #[test]

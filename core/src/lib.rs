@@ -19,7 +19,7 @@ pub mod value_chart;
 pub mod test_support;
 
 pub use export::export_json;
-pub use form::{FormError, FormField, Step, earliest_step};
+pub use form::{FormError, FormField, FormRule, Step, earliest_step};
 pub use habit::{
     Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate, Level, LogValueChange, NewHabit,
     PeriodState, Status, StatusChange, Tracker, Version, VersionEdit, VersionId, log_value_text,

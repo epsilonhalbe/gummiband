@@ -6,10 +6,10 @@ use crate::history::{self, HabitHistory};
 use crate::streak::streak;
 use crate::target::latest_removable;
 use crate::{
-    Cadence, Direction, FormError, FormField, Habit, HabitDraft, HabitEdit, HabitId, HabitUpdate,
-    Level, LogValueChange, NewHabit, Period, PeriodState, Persistence, Status, StatusChange,
-    StorageError, Streak, Target, TargetChange, TargetDraft, Tracker, VersionId, WINDOW_FUTURE,
-    WINDOW_PAST, log_value_text,
+    Cadence, Direction, FormError, FormField, FormRule, Habit, HabitDraft, HabitEdit, HabitId,
+    HabitUpdate, Level, LogValueChange, NewHabit, Period, PeriodState, Persistence, Status,
+    StatusChange, StorageError, Streak, Target, TargetChange, TargetDraft, Tracker, VersionId,
+    WINDOW_FUTURE, WINDOW_PAST, log_value_text,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,7 +198,7 @@ impl std::fmt::Display for Error {
             Error::Tracker(e) => e.fmt(f),
             Error::Target(e) => e.fmt(f),
             Error::Validation(errors) => {
-                let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
+                let messages: Vec<String> = errors.iter().map(FormError::to_string).collect();
                 f.write_str(&messages.join(" "))
             }
             Error::Storage(e) => e.fmt(f),
@@ -320,10 +320,7 @@ impl<P: Persistence> Habits<P> {
         let title = checked_title(&edit.title, &mut errors);
         let tracker = checked_tracker(edit.tracker, &mut errors);
         if edit.cadence != habit.cadence {
-            errors.push(FormError::new(
-                FormField::Cadence,
-                "The cadence of an existing habit cannot be changed.",
-            ));
+            errors.push(FormError::new(FormField::Cadence, FormRule::CadenceFixed));
         }
         let mut edited: Vec<(VersionId, String)> = Vec::new();
         let mut added: Vec<(Level, String)> = Vec::new();
@@ -354,7 +351,7 @@ impl<P: Persistence> Habits<P> {
                     if text.is_empty() {
                         errors.push(FormError::new(
                             FormField::Versions(v.level),
-                            format!("A {} version needs text.", v.level.as_str()),
+                            FormRule::VersionNeedsText,
                         ));
                     } else {
                         edited.push((id, text));
@@ -775,7 +772,7 @@ impl<P: Persistence> Habits<P> {
 fn checked_title(raw: &str, errors: &mut Vec<FormError>) -> String {
     let title = raw.trim().to_string();
     if title.is_empty() {
-        errors.push(FormError::new(FormField::Title, "A habit needs a title."));
+        errors.push(FormError::new(FormField::Title, FormRule::TitleMissing));
     }
     title
 }
@@ -787,13 +784,13 @@ fn checked_tracker(raw: Option<Tracker>, errors: &mut Vec<FormError>) -> Option<
     if name.is_empty() {
         errors.push(FormError::new(
             FormField::TrackerName,
-            "A tracker needs a name.",
+            FormRule::TrackerNameMissing,
         ));
     }
     if unit.is_empty() {
         errors.push(FormError::new(
             FormField::TrackerUnit,
-            "A tracker needs a unit.",
+            FormRule::TrackerUnitMissing,
         ));
     }
     Some(Tracker { name, unit })
@@ -808,7 +805,7 @@ fn checked_target(
     if !has_tracker {
         errors.push(FormError::new(
             FormField::TargetValue,
-            "A target needs a tracker.",
+            FormRule::TargetNeedsTracker,
         ));
         return None;
     }
@@ -817,7 +814,7 @@ fn checked_target(
         None => {
             errors.push(FormError::new(
                 FormField::TargetValue,
-                "A target needs a number.",
+                FormRule::TargetNeedsNumber,
             ));
             None
         }
@@ -825,10 +822,7 @@ fn checked_target(
 }
 
 fn missing_version(level: Level) -> FormError {
-    FormError::new(
-        FormField::Versions(level),
-        format!("Add at least one {} version.", level.as_str()),
-    )
+    FormError::new(FormField::Versions(level), FormRule::VersionMissing)
 }
 
 fn level_of(habit: &Habit, id: VersionId) -> Option<Level> {

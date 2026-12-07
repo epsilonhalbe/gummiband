@@ -288,7 +288,7 @@ pub fn HabitWizard(
                     div { id: "errors", class: "alert alert-error",
                         ul {
                             for e in errors() {
-                                li { "{e.message}" }
+                                li { "{e}" }
                             }
                         }
                     }
