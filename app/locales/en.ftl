@@ -163,6 +163,12 @@ export-too-large = The export is too large to share ({ $size } KB, limit { $limi
 export-failed = Export failed: { $detail }
 export-share-title = Gummiband export
 
+## Licenses, in the Overview footer. The license texts stay in English.
+
+licenses-link = Licenses
+licenses-intro = Gummiband contains this third-party software. Below are the upstream license texts.
+licenses-other = Gummiband also contains open-source Rust crates, among them Dioxus, sqlx, Fluent, tokio and chrono, under permissive licenses (mostly MIT or Apache-2.0). The full list is in Cargo.lock in the source repository.
+
 ## Refusals from core. The English matches core's Display.
 
 error-unknown-habit = That habit no longer exists.

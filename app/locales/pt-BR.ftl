@@ -164,6 +164,12 @@ export-too-large = A exportação é grande demais para compartilhar ({ $size } 
 export-failed = A exportação falhou: { $detail }
 export-share-title = Exportação do Gummiband
 
+## Licenses, in the Overview footer. The license texts stay in English.
+
+licenses-link = Licenças
+licenses-intro = O Gummiband contém este software de terceiros. Abaixo estão os textos de licença originais.
+licenses-other = O Gummiband também contém crates Rust de código aberto, entre eles Dioxus, sqlx, Fluent, tokio e chrono, sob licenças permissivas (principalmente MIT ou Apache-2.0). A lista completa está no Cargo.lock do repositório.
+
 ## Refusals from core
 
 error-unknown-habit = Este hábito não existe mais.

@@ -54,6 +54,7 @@ pub fn OverviewScreen(store: Store) -> Element {
             p { id: "app-version", class: "mt-6 text-center text-xs opacity-50",
                 "gummiband {env!(\"CARGO_PKG_VERSION\")} ({env!(\"GIT_SHA\")})"
             }
+            crate::licenses::Licenses {}
         }
     }
 }

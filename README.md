@@ -28,6 +28,11 @@ JDK 17 (Temurin), Node, aube, hk, pkl, typos and gitleaks. `[env]` in `.config/m
 mise sets `JAVA_HOME` inside tasks and activated shells. Run `dx` through the `android:*` tasks, not
 through shims.
 
+The database engine is SQLCipher with OpenSSL built from source (see Database encryption), so the
+build machine also needs `perl` and `make` (macOS has both). The first build compiles OpenSSL once
+per target (about a minute each); mbx caches it afterwards. Build Android only through dx: a plain
+`cargo build --target aarch64-linux-android` lacks the NDK setup dx gives OpenSSL's build.
+
 Upgrading dx: we ship our own `app/android/AndroidManifest.xml` (see Release), so dx's manifest template
 is not used and its changes would be lost silently. `mise run android:manifest-check`
 (`scripts/check-manifest.sh`, also part of `mise run check`) takes the template out of the pinned dx
@@ -73,6 +78,41 @@ If you start the app by hand while `dx serve` is running, it can panic with
 
 Gotcha: an old `dx` (for example 0.6.x from `cargo install`) in `~/.cargo/bin` can shadow the mise
 one. The `android:*` tasks call the mise-installed binary explicitly to avoid that.
+
+## Database encryption
+
+The database is encrypted at rest with [SQLCipher](https://www.zetetic.net/sqlcipher/) (#79;
+research in `doc/research/79-db-encryption.md`, design in `doc/PRD.md` section 6, Storage):
+
+- Files in the app's private files directory: `gummiband-enc.db` (the database; a rollback journal
+  `gummiband-enc.db-journal` exists only during a write) and `gummiband-enc.key` (the database key,
+  wrapped). The QA build has `gummiband-qa-enc.*`.
+- On first start the app creates a random 256-bit key, encrypts it with an AES-GCM key that lives
+  in the Android Keystore and cannot be exported, and writes only that wrapped form to the `.key`
+  file. Every start unwraps it through the Keystore. The key is never logged or exported.
+- Debug and QA builds use the same flow as release. Host tests (`cargo test`) use a fixed test key
+  (`db_key::HOST_KEY`) on the same SQLCipher build.
+- **No migration: the encrypted build starts with a fresh, empty database.** v1.0.0 stored a plain
+  `gummiband.db`; the app never reads, migrates or deletes it, so it stays on disk unencrypted
+  until the app is uninstalled. Data in it is not carried over (export it from v1.0.0 first if you
+  need it).
+
+**Recovery.** The database can only be read with the Keystore key of this install on this device.
+Uninstalling the app, a factory reset, or (rarely) an OS update or Keystore failure loses that key,
+and the database is then unreadable for good; the app shows a database error instead of starting
+over. The JSON export (Overview, share sheet) is the backup: export regularly. There is no import yet.
+
+To inspect a database on a debuggable build, pull it with
+`adb shell run-as me.diceand.gummiband cat files/gummiband-enc.db > copy.db`; plain `sqlite3` says
+"file is not a database", which is the point. The key cannot be pulled.
+
+**Licenses.** SQLCipher Community Edition is BSD 3-Clause (Copyright (c) 2025, ZETETIC LLC) and
+OpenSSL is Apache 2.0; both are compiled into the app and both ask for their notice to ship with it.
+The verbatim texts of the versions we build are in `app/licenses/` (`sqlcipher-4.20.0.txt` from
+`sqlcipher-src` 420.0.0, `openssl-3.6.3.txt` from `openssl-src` 300.6.1) and show in the app under
+Overview > Licenses, below the version (`app/src/licenses.rs`). When `libsqlite3-sys` or
+`openssl-src` moves to another SQLCipher or OpenSSL version, copy the new texts from the cargo
+registry and rename the files.
 
 ## Languages
 
@@ -121,8 +161,9 @@ The cargo feature `qa` (debug builds only) adds a QA bar above every screen:
   achieved and a reactivated habit, and an archived version that old check-ins still use. It refuses
   a database that already has habits.
 
-A QA build uses its own database file (`gummiband-qa.db`), so seed data never mixes with a normal
-debug install's data, and its first launch always starts empty.
+A QA build uses its own database file (`gummiband-qa-enc.db`, encrypted like the normal one with its
+own key file `gummiband-qa-enc.key`), so seed data never mixes with a normal debug install's data,
+and its first launch always starts empty.
 
 ```sh
 mise run qa:serve              # dx serve --android --features qa
