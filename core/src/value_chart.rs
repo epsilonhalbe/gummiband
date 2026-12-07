@@ -120,23 +120,58 @@ pub struct YScale {
     pub step: f64,
 }
 
-/// The scale for `values` (the values and targets in range): their min and
-/// max with 10% padding (at least 1 unit when they are all equal), rounded
-/// out to a tick step that gives about three intervals. `None` without values.
+/// The scale for `values` (the values and targets in range): the tightest
+/// axis that holds them all, with `lo` and `hi` on a round tick step (1, 2 or
+/// 5 times a power of ten) and 3 to 5 intervals. No padding: the chart leaves
+/// room above and below the axis itself. A single level gets a small band
+/// around it (1% of the value, or 1 at zero). `None` without values.
 pub fn y_scale(values: impl IntoIterator<Item = f64>) -> Option<YScale> {
-    let (min, max) = values
+    let (mut min, mut max) = values
         .into_iter()
         .fold(None, |acc: Option<(f64, f64)>, v| {
             Some(acc.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))))
         })?;
-    let pad = if max > min { (max - min) * 0.1 } else { 1.0 };
-    let (lo, hi) = (min - pad, max + pad);
-    let step = nice_step((hi - lo) / 3.0);
-    Some(YScale {
-        lo: (lo / step).floor() * step,
-        hi: (hi / step).ceil() * step,
-        step,
-    })
+    if max == min {
+        let d = if min == 0.0 {
+            1.0
+        } else {
+            nice_step(min.abs() * 0.01)
+        };
+        min -= d;
+        max += d;
+    }
+    // A tiny band (a lone small fraction) can miss 3 to 5 intervals; then
+    // take the tightest with 2 to 6, and as a last resort any count.
+    tightest(min, max, 3..=5)
+        .or_else(|| tightest(min, max, 2..=6))
+        .or_else(|| tightest(min, max, 1..=usize::MAX))
+}
+
+/// Among the round steps near the range, the one whose rounded-out axis is
+/// shortest with a number of intervals in `intervals` (ties: fewer ticks).
+fn tightest(min: f64, max: f64, intervals: std::ops::RangeInclusive<usize>) -> Option<YScale> {
+    let k0 = (max - min).log10().floor() as i32;
+    (k0 - 2..=k0 + 1)
+        .flat_map(|k| {
+            [1.0, 2.0, 5.0].map(|m| {
+                // Divide for negative powers so 0.1 stays exactly 0.1.
+                if k < 0 {
+                    m / 10f64.powi(-k)
+                } else {
+                    m * 10f64.powi(k)
+                }
+            })
+        })
+        .filter_map(|step| {
+            let lo = (min / step + 1e-9).floor() * step;
+            let hi = (max / step - 1e-9).ceil() * step;
+            let n = ((hi - lo) / step).round() as usize;
+            intervals
+                .contains(&n)
+                .then_some((hi - lo, n, YScale { lo, hi, step }))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+        .map(|(_, _, scale)| scale)
 }
 
 /// The smallest 1, 2 or 5 times a power of ten that is at least `x`.
@@ -358,37 +393,104 @@ mod tests {
         assert!(target_steps(&[], d(1), d(10)).is_empty());
     }
 
-    #[test]
-    fn the_scale_pads_the_values_and_rounds_out_to_ticks() {
-        let s = y_scale([78.0, 82.0, 80.0]).unwrap();
-        assert_eq!(s.ticks(), vec![76.0, 78.0, 80.0, 82.0, 84.0]);
-        assert_eq!((s.lo, s.hi), (76.0, 84.0));
-        // Min and max stay clear of the edges.
-        assert!(s.fraction(78.0) > 0.0 && s.fraction(82.0) < 1.0);
+    fn ticks_of(values: &[f64]) -> Vec<f64> {
+        y_scale(values.iter().copied()).unwrap().ticks()
     }
 
     #[test]
-    fn a_wide_range_gets_a_coarser_step() {
-        let s = y_scale([70.0, 100.0]).unwrap();
-        assert_eq!(s.ticks(), vec![60.0, 80.0, 100.0, 120.0]);
+    fn a_weight_series_and_its_target_get_the_tightest_round_axis() {
+        // #60: values 78 to 91 with a target of 85 used to get 70 to 100.
+        let ticks = ticks_of(&[91.0, 88.0, 85.0, 82.0, 78.0, 85.0]);
+        assert_eq!(ticks, vec![75.0, 80.0, 85.0, 90.0, 95.0]);
     }
 
     #[test]
-    fn equal_values_still_get_a_range() {
-        let s = y_scale([80.0, 80.0]).unwrap();
-        assert!(s.lo < 80.0 && 80.0 < s.hi);
+    fn a_narrow_range_gets_a_fine_step() {
+        let ticks = ticks_of(&[78.0, 82.0, 80.0]);
+        assert_eq!(ticks, vec![78.0, 79.0, 80.0, 81.0, 82.0]);
+    }
+
+    #[test]
+    fn a_range_on_round_numbers_adds_nothing() {
+        let ticks = ticks_of(&[70.0, 100.0]);
+        assert_eq!(ticks, vec![70.0, 80.0, 90.0, 100.0]);
+    }
+
+    #[test]
+    fn values_far_from_the_target_keep_the_target_on_the_axis() {
+        let s = y_scale([60.0, 61.5, 64.0, 85.0]).unwrap();
+        assert_eq!((s.lo, s.hi, s.step), (60.0, 85.0, 5.0));
+    }
+
+    #[test]
+    fn negative_values_round_outward_through_zero() {
+        let ticks = ticks_of(&[-12.0, -3.0, 7.0, 0.0]);
+        assert_eq!(ticks, vec![-15.0, -10.0, -5.0, 0.0, 5.0, 10.0]);
+    }
+
+    #[test]
+    fn a_decreasing_target_ladder_is_covered() {
+        // Weight 96 down to 86, targets 95, 90 and 85.
+        let ticks = ticks_of(&[96.0, 93.0, 89.0, 86.0, 95.0, 90.0, 85.0]);
+        assert_eq!(ticks, vec![85.0, 90.0, 95.0, 100.0]);
+    }
+
+    #[test]
+    fn small_fractional_values_get_fractional_ticks() {
+        let s = y_scale([0.2, 0.35, 0.5]).unwrap();
+        assert_eq!((s.lo, s.hi), (0.2, 0.5));
+        assert!((s.step - 0.1).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_flat_series_gets_a_small_band_around_its_level() {
+        let s = y_scale([80.0, 80.0, 80.0]).unwrap();
+        assert_eq!((s.lo, s.hi), (79.0, 81.0));
         assert!((s.fraction(80.0) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_single_value_is_inside_the_axis() {
+        let s = y_scale([82.4]).unwrap();
+        assert!(s.lo < 82.4 && 82.4 < s.hi);
+        assert!(s.hi - s.lo <= 3.0, "{s:?}");
+    }
+
+    #[test]
+    fn a_single_small_fraction_or_zero_still_gets_a_range() {
+        for v in [0.3, 0.0, -0.3] {
+            let s = y_scale([v]).unwrap();
+            assert!(s.lo < v && v < s.hi, "{v}: {s:?}");
+        }
+    }
+
+    #[test]
+    fn every_scale_holds_its_values_on_a_round_grid_with_few_ticks() {
+        let cases: &[&[f64]] = &[
+            &[78.0, 91.0],
+            &[0.2, 0.5],
+            &[-12.0, 7.0],
+            &[1234.0, 1301.0],
+            &[0.013, 0.019],
+            &[99.9, 100.1],
+            &[-0.4, -0.1],
+            &[5.0, 5000.0],
+        ];
+        for values in cases {
+            let s = y_scale(values.iter().copied()).unwrap();
+            let ticks = s.ticks();
+            let intervals = ticks.len() - 1;
+            assert!((3..=5).contains(&intervals), "{values:?}: {s:?}");
+            for v in values.iter() {
+                assert!(s.lo <= *v && *v <= s.hi, "{values:?}: {s:?}");
+            }
+            let on_grid = |x: f64| ((x / s.step) - (x / s.step).round()).abs() < 1e-6;
+            assert!(on_grid(s.lo) && on_grid(s.hi), "{values:?}: {s:?}");
+        }
     }
 
     #[test]
     fn no_values_no_scale() {
         assert_eq!(y_scale([]), None);
-    }
-
-    #[test]
-    fn small_fractional_values_get_fractional_ticks() {
-        let s = y_scale([0.2, 0.5]).unwrap();
-        assert!(s.lo <= 0.2 && s.hi >= 0.5);
-        assert!(s.step <= 0.2);
     }
 }
