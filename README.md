@@ -85,7 +85,7 @@ one. The `android:*` tasks call the mise-installed binary explicitly to avoid th
 - `mise run android:serve` / `android:build`: `dx serve --android` / `dx build --android`
 - `mise run android:doctor`: `dx doctor`
 - `mise run qa:serve` / `qa:build` / `qa:launch` / `qa:check-release`: see QA build below
-- `mise run secrets:*`, `release:keystore`, `release:build`: see Secrets and Release below
+- `mise run secrets:*`, `release:keystore`, `release:build`, `release:publish`: see Secrets and Release below
 
 ## QA build (clock offset, seed data)
 
@@ -192,6 +192,29 @@ It lets dx and gradle build the unsigned release APK first, with no secrets in t
 and only then decrypts: the keystore goes into a private temp dir that is removed on exit, and the
 passwords exist only in `apksigner`'s environment (zipalign and `apksigner` are the last steps). dx's own signing (`[android.signing]`) is deliberately not used: dx 0.7.10 writes the
 passwords in plain text into the generated `build.gradle.kts`. Install with `mise run release:install` (adb: see below).
+
+### Publishing a GitHub release
+
+The version lives in one place: `version` in `[workspace.package]` of the root `Cargo.toml`. dx puts it
+into the APK as `versionName`; `versionCode` is derived from it as `MAJOR*10000 + MINOR*100 + PATCH`
+(0.1.0 is 100, 1.2.3 is 10203; MINOR and PATCH must stay below 100) and patched into dx's generated
+Gradle file by `release:build`, because dx 0.7.10 hard-codes `versionCode = 1`. `scripts/version.sh name|code|tag`
+prints them. Tags are `vX.Y.Z`.
+
+To release, bump the version in `Cargo.toml` in a PR, merge it, then on an up-to-date `main`:
+
+```sh
+mise run release:publish --dry-run   # all checks and the signed build; prints the tag/push/release commands
+mise run release:publish             # the same, then tags HEAD, pushes the tag, creates the release
+```
+
+It runs locally (the signing secrets stay in sops), builds with `release:build`, and attaches
+`dist/gummiband-vX.Y.Z.apk` to a GitHub release with notes from the merged PRs (`gh release create
+--generate-notes`; needs `gh auth login`). It refuses a dirty tree, a branch other than `main` or one
+that differs from `origin/main`, an existing tag or release, a versionCode not above the newest `vX.Y.Z`
+tag's, an APK with the `qa` feature, and an APK whose `versionName`/`versionCode` (`aapt2 dump badging`)
+differ from the version. A dry run only warns about the branch checks, so it can be tried on a branch;
+`--dry-run --apk FILE` checks an existing APK instead of building one.
 
 The launcher icon is drawn in `app/android/icon/*.svg` (adaptive icon: foreground, background, and
 `icon.svg` as a preview). `mise run android:icons` renders them into `app/android/res/` (committed; needs

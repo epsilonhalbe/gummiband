@@ -37,6 +37,15 @@ KEY_ALIAS="$(get KEY_ALIAS)"
 #    and is ignored), 2. unsigned release APK from that project.
 "$root/scripts/android-res.sh" release
 (cd "$root/app" && "$dx" bundle --android --release --package-types apk)
+# dx 0.7.10 takes versionName from Cargo.toml but hard-codes `versionCode = 1`;
+# set the code derived from the version (scripts/version.sh) instead. Exactly
+# one such line must exist, so a changed dx template fails loudly here.
+version_code="$("$root/scripts/version.sh" code)"
+gradle_file="$gradle_dir/app/build.gradle.kts"
+[ "$(grep -cE '^[[:space:]]*versionCode = [0-9]+$' "$gradle_file")" = 1 ] ||
+  { echo "expected one 'versionCode = N' line in $gradle_file (dx template changed?)" >&2; exit 1; }
+sed -E -i.bak "s/^([[:space:]]*versionCode = )[0-9]+$/\1$version_code/" "$gradle_file"
+rm -f "$gradle_file.bak"
 "$gradle_dir/gradlew" -p "$gradle_dir" --no-daemon :app:assembleRelease
 
 # 3. align, 4. sign, 5. verify. The temp dir holds the decrypted keystore
@@ -59,4 +68,5 @@ KEYSTORE_PASSWORD="$(get KEYSTORE_PASSWORD)" KEY_PASSWORD="$(get KEY_PASSWORD)" 
 "$build_tools/apksigner" verify --print-certs "$signed"
 # 6. the debug-only QA tools (cargo feature `qa`) must not be in it.
 "$root/scripts/check-no-qa.sh" "$signed"
+"$build_tools/aapt2" dump badging "$signed" | grep '^package:'
 echo "signed release APK: $signed"
