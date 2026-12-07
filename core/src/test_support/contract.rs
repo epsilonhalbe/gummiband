@@ -102,13 +102,13 @@ where
     the_last_active_version_of_a_level_cannot_be_archived(Habits::new(fresh().await)).await;
     archived_versions_are_rejected_for_new_and_backfilled_check_ins(Habits::new(fresh().await))
         .await;
-    a_check_in_keeps_its_archived_version_when_only_the_value_changes(Habits::new(fresh().await))
-        .await;
+    a_check_in_keeps_its_archived_version_when_saved_again(Habits::new(fresh().await)).await;
     archiving_needs_a_known_habit_and_version(Habits::new(fresh().await)).await;
     a_value_is_stored_with_its_check_in(Habits::new(fresh().await)).await;
     logging_again_replaces_the_value(Habits::new(fresh().await)).await;
     clearing_drops_the_value(Habits::new(fresh().await)).await;
     values_need_a_tracker_and_a_real_number(Habits::new(fresh().await)).await;
+    only_the_log_value_version_takes_a_value(Habits::new(fresh().await)).await;
     the_unit_locks_with_the_first_value_but_the_name_stays_editable(Habits::new(fresh().await))
         .await;
     a_tracker_with_values_cannot_be_removed(Habits::new(fresh().await)).await;
@@ -156,14 +156,15 @@ async fn value_at<P: Persistence>(h: &Habits<P>, d: u32) -> Option<f64> {
 async fn a_value_is_stored_with_its_check_in<P: Persistence>(h: Habits<P>) {
     let habit = h.save_habit(tracked("Weigh"), day(10)).await.unwrap();
     assert_eq!(habit.tracker.as_ref().unwrap().unit, "kg");
-    let v = version(&habit, Level::Mini);
+    let v = log_id(&habit);
     h.check_in_valued(habit.id, p(22), Level::Mini, v, Some(82.5), day(22))
         .await
         .unwrap();
     assert_eq!(value_at(&h, 22).await, Some(82.5));
     assert_eq!(value_at(&h, 21).await, None);
-    // A check-in without a value on a tracked habit is fine.
-    h.check_in(habit.id, p(21), Level::Mini, v, day(22))
+    // A check-in without a value on a tracked habit is fine (own version).
+    let own = version(&habit, Level::Mini);
+    h.check_in(habit.id, p(21), Level::Mini, own, day(22))
         .await
         .unwrap();
     assert_eq!(value_at(&h, 21).await, None);
@@ -171,15 +172,16 @@ async fn a_value_is_stored_with_its_check_in<P: Persistence>(h: Habits<P>) {
 
 async fn logging_again_replaces_the_value<P: Persistence>(h: Habits<P>) {
     let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
-    let mini = version(&habit, Level::Mini);
+    let log = log_id(&habit);
     let plus = version(&habit, Level::Plus);
-    h.check_in_valued(habit.id, p(22), Level::Mini, mini, Some(82.5), day(22))
+    h.check_in_valued(habit.id, p(22), Level::Mini, log, Some(82.5), day(22))
         .await
         .unwrap();
-    h.check_in_valued(habit.id, p(22), Level::Plus, plus, Some(81.0), day(22))
+    h.check_in_valued(habit.id, p(22), Level::Mini, log, Some(81.0), day(22))
         .await
         .unwrap();
     assert_eq!(value_at(&h, 22).await, Some(81.0));
+    // Moving to another version drops the value.
     h.check_in_valued(habit.id, p(22), Level::Plus, plus, None, day(22))
         .await
         .unwrap();
@@ -188,13 +190,14 @@ async fn logging_again_replaces_the_value<P: Persistence>(h: Habits<P>) {
 
 async fn clearing_drops_the_value<P: Persistence>(h: Habits<P>) {
     let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
-    let v = version(&habit, Level::Mini);
+    let v = log_id(&habit);
     h.check_in_valued(habit.id, p(22), Level::Mini, v, Some(82.5), day(22))
         .await
         .unwrap();
     h.clear(habit.id, p(22), day(22)).await.unwrap();
     assert_eq!(value_at(&h, 22).await, None);
-    h.check_in(habit.id, p(22), Level::Mini, v, day(22))
+    let own = version(&habit, Level::Mini);
+    h.check_in(habit.id, p(22), Level::Mini, own, day(22))
         .await
         .unwrap();
     assert_eq!(value_at(&h, 22).await, None);
@@ -210,7 +213,7 @@ async fn values_need_a_tracker_and_a_real_number<P: Persistence>(h: Habits<P>) {
     );
     assert_eq!(state_of(&h, 22, 7).await, PeriodState::Pending);
     let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
-    let v = version(&habit, Level::Mini);
+    let v = log_id(&habit);
     for bad in [f64::NAN, f64::INFINITY] {
         refused(
             h.check_in_valued(habit.id, p(22), Level::Mini, v, Some(bad), day(22))
@@ -218,6 +221,36 @@ async fn values_need_a_tracker_and_a_real_number<P: Persistence>(h: Habits<P>) {
             CheckInError::InvalidValue,
         );
     }
+}
+
+async fn only_the_log_value_version_takes_a_value<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(tracked("Weigh"), day(22)).await.unwrap();
+    for level in Level::ALL {
+        refused(
+            h.check_in_valued(
+                habit.id,
+                p(22),
+                level,
+                version(&habit, level),
+                Some(80.0),
+                day(22),
+            )
+            .await,
+            CheckInError::ValueOnlyWithLogValue,
+        );
+    }
+    assert_eq!(state_of(&h, 22, 7).await, PeriodState::Pending);
+    h.check_in_valued(
+        habit.id,
+        p(22),
+        Level::Mini,
+        log_id(&habit),
+        Some(80.0),
+        day(22),
+    )
+    .await
+    .unwrap();
+    assert_eq!(value_at(&h, 22).await, Some(80.0));
 }
 
 async fn the_unit_locks_with_the_first_value_but_the_name_stays_editable<P: Persistence>(
@@ -237,7 +270,7 @@ async fn the_unit_locks_with_the_first_value_but_the_name_stays_editable<P: Pers
             .unit,
         "lb"
     );
-    let v = version(&habit, Level::Mini);
+    let v = log_id(&habit);
     h.check_in_valued(habit.id, p(22), Level::Mini, v, Some(82.5), day(22))
         .await
         .unwrap();
@@ -282,7 +315,7 @@ async fn a_tracker_with_values_cannot_be_removed<P: Persistence>(h: Habits<P>) {
             .is_none()
     );
     let habit = h.save_habit(tracked("Weigh again"), day(22)).await.unwrap();
-    let v = version(&habit, Level::Mini);
+    let v = log_id(&habit);
     h.check_in_valued(habit.id, p(22), Level::Mini, v, Some(1.0), day(22))
         .await
         .unwrap();
@@ -333,7 +366,7 @@ async fn a_tracker_can_be_added_to_an_existing_habit<P: Persistence>(h: Habits<P
         unit: "pages".into(),
     });
     let habit = h.update_habit(edit, day(22)).await.unwrap();
-    let v = version(&habit, Level::Mini);
+    let v = log_id(&habit);
     h.check_in_valued(habit.id, p(22), Level::Mini, v, Some(12.0), day(22))
         .await
         .unwrap();
@@ -385,7 +418,7 @@ async fn set_target<P: Persistence>(
 }
 
 async fn weigh<P: Persistence>(h: &Habits<P>, habit: &Habit, d: u32, value: f64, today: u32) {
-    let v = version(habit, Level::Mini);
+    let v = log_id(habit);
     h.check_in_valued(habit.id, p(d), Level::Mini, v, Some(value), day(today))
         .await
         .unwrap();
@@ -636,7 +669,7 @@ async fn a_backfilled_week_is_judged_against_its_own_target<P: Persistence>(h: H
     let mut edit = HabitEdit::from_habit(&habit);
     edit.target = TargetChange::Set(at_most(70.0));
     h.update_habit(edit, day(16)).await.unwrap();
-    let v = version(&habit, Level::Mini);
+    let v = log_id(&habit);
     // Backfill the old week W45 and log the current W47, both with 75 kg.
     for d in [2, 16] {
         h.check_in_valued(habit.id, weekly(d), Level::Mini, v, Some(75.0), day(16))
@@ -780,10 +813,8 @@ async fn archived_versions_are_rejected_for_new_and_backfilled_check_ins<P: Pers
         .unwrap();
 }
 
-async fn a_check_in_keeps_its_archived_version_when_only_the_value_changes<P: Persistence>(
-    h: Habits<P>,
-) {
-    let saved = h.save_habit(tracked("Weigh"), day(18)).await.unwrap();
+async fn a_check_in_keeps_its_archived_version_when_saved_again<P: Persistence>(h: Habits<P>) {
+    let saved = h.save_habit(draft("Read"), day(18)).await.unwrap();
     let mut edit = HabitEdit::from_habit(&saved);
     edit.versions.push(VersionEdit {
         id: None,
@@ -793,26 +824,27 @@ async fn a_check_in_keeps_its_archived_version_when_only_the_value_changes<P: Pe
     let habit = h.update_habit(edit, day(22)).await.unwrap();
     let first = version(&saved, Level::Mini);
     let second = habit.versions.last().unwrap().id;
-    h.check_in_valued(habit.id, p(22), Level::Mini, first, Some(80.0), day(22))
+    h.check_in(habit.id, p(22), Level::Mini, first, day(22))
         .await
         .unwrap();
     h.archive_version(habit.id, first).await.unwrap();
-    // Correcting the value keeps the stored (now archived) version.
-    h.check_in_valued(habit.id, p(22), Level::Mini, first, Some(81.5), day(22))
+    // Saving the same check-in again keeps the stored (now archived) version.
+    // (Only the log-value version carries a value, and it cannot be
+    // archived while its tracker exists, so no value is involved here.)
+    h.check_in(habit.id, p(22), Level::Mini, first, day(22))
         .await
         .unwrap();
-    assert_eq!(value_at(&h, 22).await, Some(81.5));
     // Only that exact version for that exact period is exempt.
     refused(
-        h.check_in_valued(habit.id, p(21), Level::Mini, first, Some(81.5), day(22))
+        h.check_in(habit.id, p(21), Level::Mini, first, day(22))
             .await,
         CheckInError::VersionArchived,
     );
-    h.check_in_valued(habit.id, p(22), Level::Mini, second, Some(81.5), day(22))
+    h.check_in(habit.id, p(22), Level::Mini, second, day(22))
         .await
         .unwrap();
     refused(
-        h.check_in_valued(habit.id, p(22), Level::Mini, first, Some(81.5), day(22))
+        h.check_in(habit.id, p(22), Level::Mini, first, day(22))
             .await,
         CheckInError::VersionArchived,
     );
@@ -846,6 +878,11 @@ fn version(h: &Habit, level: Level) -> crate::VersionId {
         .find(|v| v.level == level && !v.log_value)
         .unwrap()
         .id
+}
+
+/// The id of a tracked habit's log-value version: the only one that takes a value.
+fn log_id(h: &Habit) -> crate::VersionId {
+    log_version(h).id
 }
 
 /// The log-value version of a tracked habit.

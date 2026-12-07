@@ -52,6 +52,9 @@ pub enum CheckInError {
     InvalidValue,
     /// The log-value version was picked without a value: the value is the check-in.
     ValueRequired,
+    /// A value was given with a version other than the log-value version:
+    /// only logging the value records one.
+    ValueOnlyWithLogValue,
 }
 
 /// Why removing the latest target step was refused.
@@ -120,6 +123,7 @@ impl std::fmt::Display for CheckInError {
             CheckInError::NoTracker => "This habit has no tracker to record a value in.",
             CheckInError::InvalidValue => "The value must be a number.",
             CheckInError::ValueRequired => "Enter the value: logging it is the check-in.",
+            CheckInError::ValueOnlyWithLogValue => "Only the log-value version records a value.",
         })
     }
 }
@@ -649,7 +653,8 @@ impl<P: Persistence> Habits<P> {
 
     /// Like [`Habits::check_in`], also recording the tracker `value`. Logging
     /// again replaces the value; `None` drops it. Only habits with a tracker
-    /// take a value, and it must be finite.
+    /// take a value, it must be finite, and only the log-value version
+    /// carries one (#71).
     pub async fn check_in_valued(
         &self,
         habit: HabitId,
@@ -689,6 +694,9 @@ impl<P: Persistence> Habits<P> {
             }
             if !value.is_finite() {
                 return Err(CheckInError::InvalidValue.into());
+            }
+            if !v.log_value {
+                return Err(CheckInError::ValueOnlyWithLogValue.into());
             }
         }
         let check_in = CheckIn {

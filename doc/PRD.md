@@ -72,7 +72,7 @@ The glossary is the source. In short: a **habit** has a **cadence**, **versions*
 
 ### Check-ins
 - One check-in per habit per period. Logging again replaces it; clearing it turns the period back into missed (or pending, if current).
-- A check-in has a level and a version of that level. If the habit has a tracker it may also have a value. **A value can only be recorded as part of a check-in.** A check-in with the **log-value version** must have a value (see Tracker and targets). The app records a value **only** with the log-value version: the value field lives in its row of the check-in, and moving a check-in to another version drops the value. (The facade still accepts a value with any version, so values stored before this rule stay valid.)
+- A check-in has a level and a version of that level. If the habit has a tracker it may also have a value. **A value can only be recorded as part of a check-in.** A check-in with the **log-value version** must have a value (see Tracker and targets). A value is recorded **only** with the log-value version (ticket [#71](https://github.com/epsilonhalbe/gummiband/issues/71)): the facade refuses a value with any other version (`ValueOnlyWithLogValue`), the value field lives in the log-value row of the check-in, and moving a check-in to another version drops the value.
 - New check-ins and backfill can pick only active versions.
 - **Backfill** (set, change or clear) works on any done, missed or pending period inside the window. Future periods and gaps are rejected.
 
@@ -204,7 +204,7 @@ A single JSON document handed to the Android share sheet as plain text. It inclu
     ],
     "statusHistory": [{"status": "active", "from": "2026-W20"}],
     "tracked": [
-      {"period": "2026-W45", "level": "plus", "version": "b7a4d2f0-1c3e-4a5b-9d8e-0f1a2b3c4d5e", "value": 83.2},
+      {"period": "2026-W45", "level": "plus", "version": "b7a4d2f0-1c3e-4a5b-9d8e-0f1a2b3c4d5e"},
       {"period": "2026-W46", "level": null},
       {"period": "2026-W47", "level": "mini", "version": "5e0b7c3a-9d2f-4a61-b8e4-3c1d2f6a7b90", "value": 82.6}
     ]
