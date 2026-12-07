@@ -3,7 +3,8 @@
 # The translations are not English; en.ftl is still checked.
 extend-exclude = [".secrets.yaml", "app/locales/de.ftl", "app/locales/pt-BR.ftl"]
 
-# German month names in app/src/labels.rs and German words in tests.
+# German month names in app/src/labels.rs, German words in tests and the
+# glossary's translation table.
 [default.extend-words]
 Januar = "Januar"
 Februar = "Februar"
@@ -12,3 +13,4 @@ Juli = "Juli"
 Oktober = "Oktober"
 Dezember = "Dezember"
 Tage = "Tage"
+Serie = "Serie"

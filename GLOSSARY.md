@@ -35,3 +35,26 @@
 **Inactive gap**: A period during which a habit was not active: before the period it was created in, or from the period it was achieved or abandoned in up to, not including, the period it was reactivated in. It counts as neither done nor missed.
 
 **Backfill**: Setting, changing or clearing a check-in for a past period inside the rolling window.
+
+## In the translated UI
+
+The terms above are the code's and the docs' language. The German and Brazilian Portuguese UI
+(`app/locales/`) uses these words for them:
+
+| Term | German | Brazilian Portuguese |
+|---|---|---|
+| Habit | Gewohnheit | hábito |
+| Cadence | Rhythmus | frequência |
+| Daily / Weekly / Monthly | täglich / wöchentlich / monatlich | diário / semanal / mensal |
+| Version | Version | versão |
+| Log-value version | „<Name> eintragen“ | "Registrar <nome>" |
+| Level; Mini / Plus / Elite | Stufe; Mini / Plus / Elite | nível; Mini / Plus / Elite |
+| Check-in (to check in) | Eintrag (abhaken) | registro (marcar) |
+| Tracker | Wert | valor |
+| Target | Ziel | meta |
+| Streak | Serie | sequência |
+| At risk / Broken | in Gefahr / gerissen | em risco / quebrada |
+| Missed | verpasst | perdido |
+| Achieved / Abandoned | erreicht / aufgegeben | alcançado / abandonado |
+| Ended habits | Beendete Gewohnheiten | Hábitos encerrados |
+| Period | Zeitraum | período |
