@@ -167,7 +167,7 @@ A debug build with the same application id but another key must be uninstalled f
 ## Release
 
 Application id `me.diceand.gummiband` (set in `app/Dioxus.toml`; do not change after the first
-release), launcher label `gummiband` (not final; set in `app/android/AndroidManifest.xml`).
+release), launcher label `Gummiband` (#57; set in `app/android/AndroidManifest.xml`).
 
 One-time setup:
 
