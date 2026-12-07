@@ -2073,6 +2073,7 @@ dependencies = [
  "dioxus",
  "fluent-bundle",
  "fluent-syntax",
+ "futures-channel",
  "getrandom 0.4.3",
  "gummiband-core",
  "jni 0.21.1",

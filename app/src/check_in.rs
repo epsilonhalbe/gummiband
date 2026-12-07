@@ -181,7 +181,13 @@ pub fn CheckInPanel(
     // The chosen version, ahead of the saved one: a picked log-value version
     // waits here for its value.
     let mut chosen = use_signal(|| cell.version);
-    let mut nonce = use_signal(|| 0u32);
+    let nonce = use_signal(|| 0u32);
+    // Saves still writing; Done waits for them, so the card reads them back.
+    let pending = use_signal(|| 0u32);
+    // Done was tapped while a save was writing: close once it has.
+    let mut closing = use_signal(|| false);
+    // The value field's text while it is being typed, before it is committed.
+    let mut draft = use_signal(|| None::<String>);
     let value = working();
     let log_id = habit.versions.iter().find(|v| v.log_value).map(|v| v.id);
     let is_log = move |id: VersionId| log_id == Some(id);
@@ -197,6 +203,8 @@ pub fn CheckInPanel(
             // Signals are Copy: local copies keep this closure `Fn`.
             let (mut error, mut nonce, mut working) = (error, nonce, working);
             let (mut chosen, mut shown, mut saved) = (chosen, shown, saved);
+            let (mut pending, closing, mut draft) = (pending, closing, draft);
+            draft.set(None);
             let log_value = is_log(version);
             // The log-value version is the value: it cannot go without one.
             if log_value && value.is_none() {
@@ -216,18 +224,54 @@ pub fn CheckInPanel(
             saved.set(Some((level, version)));
             let stored = carried_value(log_value, value);
             let habits = store.0.clone();
-            spawn(async move {
-                match habits
+            // The write runs outside this panel (#88): Done or a screen switch
+            // right after the value field loses focus unmounts the panel, which
+            // would cancel a task spawned here and drop the value.
+            let (tx, rx) = futures_channel::oneshot::channel();
+            dioxus::core::spawn_forever(async move {
+                let result = habits
                     .check_in_valued(habit_id, period, level, version, stored, today())
-                    .await
-                {
-                    Ok(_) => {
+                    .await;
+                let _ = tx.send(result);
+            });
+            pending += 1;
+            // Gone with the panel if it closes first: the write still lands.
+            spawn(async move {
+                let result = rx.await;
+                pending -= 1;
+                match result {
+                    Ok(Ok(_)) => {
                         error.set(None);
                         on_change.call(());
                     }
-                    Err(e) => error.set(Some(error_text(lang, &e))),
+                    Ok(Err(e)) => error.set(Some(error_text(lang, &e))),
+                    Err(_) => {}
+                }
+                if pending() == 0 && closing() {
+                    on_close.call(());
                 }
             });
+        }
+    };
+    // The value field's text, committed: on change (blur, Enter) or on Done.
+    let commit = {
+        let save = save.clone();
+        move |level: Level, version: VersionId, text: String| {
+            let (mut error, mut nonce, mut draft) = (error, nonce, draft);
+            match parse_value(&text) {
+                ValueInput::Number(n) => save(level, version, Some(n)),
+                ValueInput::Clear => save(level, version, None),
+                ValueInput::Invalid => {
+                    draft.set(None);
+                    error.set(Some(t!(
+                        lang,
+                        "check-in-not-a-number",
+                        example = lang.number(82.6)
+                    )));
+                    // Re-key the field so it shows the stored value again.
+                    nonce += 1;
+                }
+            }
         }
     };
     // Clear applies at once, from the ✕ or from tapping the saved level.
@@ -396,18 +440,11 @@ pub fn CheckInPanel(
                                             // Re-keyed on the saved value so a tap refreshes the field.
                                             key: "{value:?}-{nonce}",
                                             value: value.map_or(String::new(), |v| lang.number(v)),
+                                            oninput: move |e: FormEvent| draft.set(Some(e.value())),
                                             onchange: {
-                                                let save = save.clone();
+                                                let commit = commit.clone();
                                                 let (id, level) = (v.id, v.level);
-                                                move |e: FormEvent| match parse_value(&e.value()) {
-                                                    ValueInput::Number(n) => save(level, id, Some(n)),
-                                                    ValueInput::Clear => save(level, id, None),
-                                                    ValueInput::Invalid => {
-                                                        error.set(Some(t!(lang, "check-in-not-a-number", example = lang.number(82.6))));
-                                                        // Re-key the field so it shows the stored value again.
-                                                        nonce += 1;
-                                                    }
-                                                }
+                                                move |e: FormEvent| commit(level, id, e.value())
                                             },
                                         }
                                         button {
@@ -465,7 +502,21 @@ pub fn CheckInPanel(
                     button {
                         class: "btn btn-sm btn-primary",
                         id: "done",
-                        onclick: move |_| on_close.call(()),
+                        onclick: {
+                            let commit = commit.clone();
+                            move |_| {
+                                // A typed value the field has not committed yet; the
+                                // log-value version is always a mini (#71).
+                                if let (Some(text), Some(id)) = (draft(), chosen().filter(|id| is_log(*id))) {
+                                    commit(Level::Mini, id, text);
+                                }
+                                if pending() == 0 {
+                                    on_close.call(());
+                                } else {
+                                    closing.set(true);
+                                }
+                            }
+                        },
                         {t!(lang, "check-in-done")}
                     }
                 }
