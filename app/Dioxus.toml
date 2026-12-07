@@ -2,7 +2,7 @@
 # Use our own AndroidManifest.xml: dx 0.7.10's template cannot set
 # `<application>` attributes, and we need `android:allowBackup="false"`.
 # `mise run android:manifest-check` (part of `mise run check`) fails when it
-# drifts from the pinned dx's template; see README, Setup.
+# drifts from the pinned dx's template; see README.Agents.md, Setup.
 android_manifest = "android/AndroidManifest.xml"
 
 [bundle]
