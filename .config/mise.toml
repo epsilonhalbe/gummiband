@@ -151,3 +151,8 @@ run = "scripts/keystore.sh"
 description = "Signed release APK in dist/ (secrets from .secrets.yaml, temp keystore removed afterwards)"
 depends = ["css:build"]
 run = "scripts/release.sh"
+
+[tasks."release:publish"]
+description = "Signed APK as GitHub release vX.Y.Z (version from Cargo.toml); `--dry-run` tags and publishes nothing"
+depends = ["css:build"]
+run = "scripts/publish.sh"
