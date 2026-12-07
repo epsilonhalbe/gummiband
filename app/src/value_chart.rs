@@ -39,6 +39,14 @@ fn x_of(x: i64) -> i64 {
     x * PX_PER_DAY + PX_PER_DAY / 2
 }
 
+/// A value dot's fill: solid unless the value missed its target.
+fn dot_fill(hit: Option<bool>) -> &'static str {
+    match hit {
+        Some(false) => "var(--color-base-100)",
+        _ => LINE_COLOR,
+    }
+}
+
 /// "80" rather than "80.0", and no float noise from the tick arithmetic;
 /// "82,5" in German and Portuguese.
 fn num_text(lang: Lang, v: f64) -> String {
@@ -232,18 +240,6 @@ pub fn ValueCard(
                                 stroke_linejoin: "round",
                             }
                         }
-                        // Ring on values that hit the target in effect for their period.
-                        for (i , _) in dots.iter().enumerate().filter(|(_, d)| d.hit) {
-                            circle {
-                                key: "h{i}",
-                                cx: "{centres[i].0}",
-                                cy: "{centres[i].1}",
-                                r: "8",
-                                fill: "none",
-                                stroke: TARGET_COLOR,
-                                stroke_width: "1.5",
-                            }
-                        }
                         // Ring on the tapped point.
                         for (i , _) in dots.iter().enumerate().filter(|(_, d)| selected == Some(history.points[d.point].period)) {
                             circle {
@@ -259,7 +255,9 @@ pub fn ValueCard(
                         }
                     }
                     // Values are plain dots: the level is on the progress chart
-                    // above. A miss keeps its cross on the baseline.
+                    // above. Filled when the value hit the target in effect then
+                    // (or there is no target), hollow when it fell short. A miss
+                    // keeps its cross on the baseline.
                     for (i , d) in dots.iter().enumerate() {
                         match d.value {
                             Some(v) => rsx! {
@@ -268,7 +266,7 @@ pub fn ValueCard(
                                     class: "absolute rounded-full",
                                     role: "img",
                                     aria_label: t!(lang, "value-chart-point", value = value_text(lang, v, &unit), day = d.x + 1),
-                                    style: "left: {centres[i].0}px; top: {centres[i].1}px; width: {DOT}px; height: {DOT}px; margin: -{DOT / 2}px 0 0 -{DOT / 2}px; background: {LINE_COLOR};",
+                                    style: "left: {centres[i].0}px; top: {centres[i].1}px; width: {DOT}px; height: {DOT}px; margin: -{DOT / 2}px 0 0 -{DOT / 2}px; border: 2px solid {LINE_COLOR}; background: {dot_fill(history.points[d.point].hit)};",
                                 }
                             },
                             None => rsx! {

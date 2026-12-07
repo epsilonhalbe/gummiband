@@ -162,7 +162,7 @@ Tapping a future period or a gap rejects with a short message. Backfill is the s
 
 **Scale.** A fixed **10 px per day**: 30 days fits the screen, 90 days and All scroll horizontally. The y-axis stays pinned, every chart and the date axis scroll together, and the view opens on today.
 
-**Tracked-value chart.** A **line chart** per tracked habit in cerulean 600, broken at missed periods (a red-orange ✕ on the baseline), with points drawn as plain cerulean 600 dots (the level is already on the progress chart above). The target is drawn as a dashed cerulean 900 **stepped line** that follows the ladder, and a ring marks values that hit the target in effect for their period. The **y-axis** is the tightest round range that holds every value and target in the visible range: ticks on a step of 1, 2 or 5 × 10ⁿ, 3 to 5 intervals and no padding (a weight series from 78 to 91 gets 75 to 95); a single level gets a band of 1% around it (#60).
+**Tracked-value chart.** A **line chart** per tracked habit in cerulean 600, broken at missed periods (a red-orange ✕ on the baseline), with points drawn as plain cerulean 600 dots (the level is already on the progress chart above): filled when the value hit the target in effect for its period (or there is no target), hollow when it fell short. The target is drawn as a dashed cerulean 900 **stepped line** that follows the ladder. The **y-axis** is the tightest round range that holds every value and target in the visible range: ticks on a step of 1, 2 or 5 × 10ⁿ, 3 to 5 intervals and no padding (a weight series from 78 to 91 gets 75 to 95); a single level gets a band of 1% around it (#60).
 
 **Readout.** Tapping a point or a ✕ shows its date, level, version, value and the target in effect. There is no zoom or pan.
 
