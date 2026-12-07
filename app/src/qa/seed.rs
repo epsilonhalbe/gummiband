@@ -41,6 +41,10 @@ pub struct Summary {
     pub check_ins: usize,
 }
 
+/// How often a check-in of a tracked habit logs the value (with the
+/// log-value version) rather than picking another version without one.
+const LOGGED_PERCENT: u64 = 60;
+
 const CADENCES: [Cadence; 3] = [Cadence::Daily, Cadence::Weekly, Cadence::Monthly];
 
 /// Something that happens to a habit on one day, `days` before today.
@@ -330,18 +334,36 @@ pub async fn seed<P: Persistence>(
                 && !lapsed
                 && roll < plan.rate
             {
-                let level = level(rng);
-                let versions: Vec<_> = habit
-                    .versions
-                    .iter()
-                    .filter(|v| v.level == level && !v.archived)
-                    .collect();
-                let version = versions[rng.below(versions.len() as u64) as usize].id;
                 let value = plan.value.as_ref().map(|d| {
                     let t = 1.0 - ago as f64 / plan.age as f64;
                     let v = d.from + (d.to - d.from) * t + d.noise * rng.signed_unit();
                     (v * 10.0).round() / 10.0
                 });
+                // Only the log-value version carries a value (#71): most
+                // check-ins of a tracked habit log it, the rest pick a random
+                // level and version without one.
+                let log = habit.versions.iter().find(|v| v.log_value && !v.archived);
+                let (level, version, value) = match (log, value) {
+                    (Some(log), Some(value)) if rng.below(100) < LOGGED_PERCENT => {
+                        (log.level, log.id, Some(value))
+                    }
+                    _ => {
+                        let level = level(rng);
+                        let versions: Vec<_> = habit
+                            .versions
+                            .iter()
+                            .filter(|v| v.level == level && !v.archived && !v.log_value)
+                            .collect();
+                        match (versions.is_empty(), log, value) {
+                            // A tracked mini may hold only the log-value version.
+                            (true, Some(log), Some(value)) => (log.level, log.id, Some(value)),
+                            _ => {
+                                let i = rng.below(versions.len() as u64) as usize;
+                                (level, versions[i].id, None)
+                            }
+                        }
+                    }
+                };
                 habits
                     .check_in_valued(habit.id, period, level, version, value, day)
                     .await?;
