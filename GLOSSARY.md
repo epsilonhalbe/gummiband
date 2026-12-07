@@ -20,9 +20,9 @@
 
 **Done**: A period with a check-in. **Missed**: a past, active period without one. **Pending**: the current period with no check-in yet.
 
-**Tracker**: An optional measurement attached to a habit: a name, a unit and optionally targets. A tracked habit has a log-value version.
+**Tracker**: An optional measurement attached to a habit: a name, a unit and optionally targets. A tracked habit has a log-value version. Once a value is recorded, the unit is locked and the tracker cannot be removed.
 
-**Target**: The value a tracker is compared against, with a direction: at least or at most, e.g. sleep at least 8 hours. Targets can change over time, e.g. first 100 kg, then 90, finally 80: each target applies from a given period until the next one starts, and a value is judged against the target in effect for its period. A new target never applies to earlier periods, at most one starts in any period, and only the latest one can be changed or removed. A target marks whether a value hit it and never decides the level.
+**Target**: The value a tracker is compared against, with a direction: at least or at most, e.g. sleep at least 8 hours. Targets can change over time, e.g. first 100 kg, then 90, finally 80: each target applies from a given period until the next one starts, and a value is judged against the target in effect for its period. A new target never applies to earlier periods, at most one starts in any period, and only the latest one can be changed or removed (removed only in the period it starts in). A target marks whether a value hit it and never decides the level.
 
 **Streak**: The number of done periods since the last reset. A single missed period is tolerated; two consecutive missed periods reset it to zero. Inactive gaps are skipped, so misses either side of a gap count as consecutive.
 

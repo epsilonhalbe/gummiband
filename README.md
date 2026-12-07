@@ -10,14 +10,15 @@ for git hooks, Node + [aube](https://github.com/endevco/aube) for a build-time T
 
 - `core/` (`gummiband-core`): pure domain logic, no IO and no Dioxus. Host-testable.
 - `app/` (`gummiband`): the Dioxus UI and Android glue. Config in `app/Dioxus.toml`
-  (`android_min_sdk_version` is set explicitly because dx's defaults disagree).
+  (`[android] min_sdk = 28` is set explicitly because dx's defaults disagree; dx 0.7.10 ignores
+  `[application] android_min_sdk_version`).
 - `input.css` + `package.json`: Tailwind/daisyUI source; output is `app/assets/app.css` (generated, gitignored).
 
 ## Setup
 
 ```sh
 mise trust && mise install
-mise run hooks:install   # once per clone
+mise run hooks:install   # once per clone (mise install's postinstall hook also runs it)
 mise run check           # manifest check + fmt + clippy + tests, no Android needed
 ```
 
@@ -101,8 +102,10 @@ on the emulator, switch the device language (Settings > System > Languages) and 
 - `mise run android:emulator`: `android emulator start gummiband`
 - `mise run android:serve` / `android:build`: `dx serve --android` / `dx build --android`
 - `mise run android:doctor`: `dx doctor`
+- `mise run android:icons`: render the launcher icon from `app/android/icon/*.svg` (see Release)
+- `mise run android:adb <args>`: plain adb (see Phone over adb)
 - `mise run qa:serve` / `qa:build` / `qa:launch` / `qa:check-release`: see QA build below
-- `mise run secrets:*`, `release:keystore`, `release:build`, `release:publish`: see Secrets and Release below
+- `mise run secrets:*`, `release:keystore`, `release:build`, `release:install`, `release:publish`: see Secrets and Release below
 
 ## QA build (clock offset, seed data)
 
