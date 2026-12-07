@@ -18,7 +18,7 @@ for git hooks, Node + [aube](https://github.com/endevco/aube) for a build-time T
 ```sh
 mise trust && mise install
 mise run hooks:install   # once per clone
-mise run check           # fmt + clippy + tests, no Android needed
+mise run check           # manifest check + fmt + clippy + tests, no Android needed
 ```
 
 `mise install` provides Rust with the four Android targets, `dx` 0.7.10 (`cargo:dioxus-cli`),
@@ -26,6 +26,15 @@ JDK 17 (Temurin), Node, aube, hk, pkl, typos and gitleaks. `[env]` in `.config/m
 `ANDROID_HOME`, `ANDROID_SDK_ROOT` and `NDK_HOME` and puts the emulator and platform-tools on `PATH`;
 mise sets `JAVA_HOME` inside tasks and activated shells. Run `dx` through the `android:*` tasks, not
 through shims.
+
+Upgrading dx: we ship our own `app/android/AndroidManifest.xml` (see Release), so dx's manifest template
+is not used and its changes would be lost silently. `mise run android:manifest-check`
+(`scripts/check-manifest.sh`, also part of `mise run check`) takes the template out of the pinned dx
+binary, renders it for our `Dioxus.toml`, applies our intentional differences (`allowBackup`, icon,
+label; the `OVERRIDES` list in the script) and fails with a diff if anything else differs. After bumping
+the pin, port what the diff shows into the custom manifest. The check needs no build or device; it stops
+with exit code 2 if a new dx embeds or templates the manifest in a way it does not understand (for
+example new `Dioxus.toml` options that need rendering), and then the script needs updating too.
 
 ## Android setup (manual parts)
 
@@ -67,7 +76,8 @@ one. The `android:*` tasks call the mise-installed binary explicitly to avoid th
 ## Tasks
 
 - `mise run test`: `cargo test --workspace`
-- `mise run check`: fmt + clippy (`-D warnings`) + tests
+- `mise run check`: manifest check + fmt + clippy (`-D warnings`) + tests
+- `mise run android:manifest-check`: diff the custom AndroidManifest against the pinned dx's template (see Setup)
 - `mise run hooks:install`: install the hk git hooks
 - `mise run css:build` / `css:watch`: compile `input.css` into `app/assets/app.css` (Tailwind scans `app/src/`; list the daisyUI components you use in `input.css`)
 - `mise run android:setup`: `android sdk install` the packages and create the AVD
@@ -192,5 +202,5 @@ The launcher icon is drawn in `app/android/icon/*.svg` (adaptive icon: foregroun
 
 Auto Backup is switched off (`android:allowBackup="false"` in the custom manifest) because the JSON
 export is the backup. dx cannot set `<application>` attributes, hence `[application] android_manifest`;
-keep that file in step with dx's generated manifest when upgrading dx. Changing the application id or
+`mise run android:manifest-check` keeps that file in step with dx's template (see Setup). Changing the application id or
 signing key later means a new app: uninstall first.
