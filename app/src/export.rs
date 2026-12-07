@@ -175,7 +175,10 @@ mod tests {
         assert_eq!(shared[0].0, "Gummiband export");
         assert_eq!(shared[0].1, json);
         assert_eq!(sent, json);
-        assert!(json.contains("\"appVersion\": \"0.1.0\""));
+        assert!(json.contains(&format!(
+            "\"appVersion\": \"{}\"",
+            env!("CARGO_PKG_VERSION")
+        )));
     }
 
     #[tokio::test]
