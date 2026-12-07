@@ -1,7 +1,7 @@
 [files]
-# Vendored or generated paths to skip, e.g. extend-exclude = ["assets/"]
+# Vendored or generated paths to skip (app/licenses/: upstream license texts, verbatim).
 # The translations are not English; en.ftl is still checked.
-extend-exclude = [".secrets.yaml", "app/locales/de.ftl", "app/locales/pt-BR.ftl"]
+extend-exclude = [".secrets.yaml", "app/locales/de.ftl", "app/locales/pt-BR.ftl", "app/licenses/"]
 
 # German month names in app/src/labels.rs, German words in tests and the
 # glossary's translation table.

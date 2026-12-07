@@ -92,10 +92,10 @@ research in `doc/research/79-db-encryption.md`, design in `doc/PRD.md` section 6
   file. Every start unwraps it through the Keystore. The key is never logged or exported.
 - Debug and QA builds use the same flow as release. Host tests (`cargo test`) use a fixed test key
   (`db_key::HOST_KEY`) on the same SQLCipher build.
-- v1.0.0 stored a plain `gummiband.db`. The app no longer reads it and leaves it where it is: export
-  from v1.0.0 before updating if you need that data, and delete the file yourself afterwards
-  (`adb shell run-as me.diceand.gummiband rm files/gummiband.db` on a debuggable build; uninstalling
-  removes it on a release build).
+- **No migration: the encrypted build starts with a fresh, empty database.** v1.0.0 stored a plain
+  `gummiband.db`; the app never reads, migrates or deletes it, so it stays on disk unencrypted
+  until the app is uninstalled. Data in it is not carried over (export it from v1.0.0 first if you
+  need it).
 
 **Recovery.** The database can only be read with the Keystore key of this install on this device.
 Uninstalling the app, a factory reset, or (rarely) an OS update or Keystore failure loses that key,
@@ -106,8 +106,13 @@ To inspect a database on a debuggable build, pull it with
 `adb shell run-as me.diceand.gummiband cat files/gummiband-enc.db > copy.db`; plain `sqlite3` says
 "file is not a database", which is the point. The key cannot be pulled.
 
-SQLCipher Community Edition is BSD 3-Clause (Copyright (c) 2025, ZETETIC LLC) and OpenSSL is
-Apache 2.0; both are compiled into the app.
+**Licenses.** SQLCipher Community Edition is BSD 3-Clause (Copyright (c) 2025, ZETETIC LLC) and
+OpenSSL is Apache 2.0; both are compiled into the app and both ask for their notice to ship with it.
+The verbatim texts of the versions we build are in `app/licenses/` (`sqlcipher-4.20.0.txt` from
+`sqlcipher-src` 420.0.0, `openssl-3.6.3.txt` from `openssl-src` 300.6.1) and show in the app under
+Overview > Licenses, below the version (`app/src/licenses.rs`). When `libsqlite3-sys` or
+`openssl-src` moves to another SQLCipher or OpenSSL version, copy the new texts from the cargo
+registry and rename the files.
 
 ## Languages
 

@@ -15,6 +15,7 @@ mod db_key;
 mod i18n;
 mod icon;
 mod labels;
+mod licenses;
 mod marker;
 mod messages;
 mod streak;

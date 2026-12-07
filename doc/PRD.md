@@ -151,7 +151,7 @@ Tapping a future period or a gap rejects with a short message. Backfill is the s
 
 ### 4.3 Overview screen
 - A **floating header** stays pinned while scrolling: the 30 days (default) / 90 days / All chips, a single shared **date axis**, and the **tap readout**. The date axis is the only place dates appear.
-- Below it: **one card per active habit**, with a small gap between cards and no headline, then a **value chart** per tracked habit, then an **Export JSON** button.
+- Below it: **one card per active habit**, with a small gap between cards and no headline, then a **value chart** per tracked habit, then an **Export JSON** button. The footer shows the app version and a **Licenses** link that unfolds the third-party notices (#79).
 - **Only active habits** are drawn. Ended habits and archived versions stay in history and export.
 
 **Progress chart (per habit).** A **point plot with no connecting lines**:
@@ -251,7 +251,8 @@ Refusals are enums (`CheckInError`, `ArchiveError`, `TrackerError`, `TargetError
 - **Every connection is keyed:** `db::open` sets the `key` pragma, which sqlx sends first on each new pool connection, before migrations or any query. sqlx's statement logging is off, because it would log that pragma at debug level. `DbKey`'s `Debug` hides the bytes and it is zeroed on drop.
 - **No silent new key:** if the database exists but its key file does not, or the Keystore key is gone, the app shows a database error instead of starting a new database over the old one.
 - **Recovery:** losing the Keystore key (uninstall, factory reset, rarely an OS update) makes the database unreadable for good. The JSON export is the recovery path; there is no import yet (section 1, non-goals).
-- **File name:** a new name, because SQLCipher cannot open v1.0.0's plain `gummiband.db` with a key. The old file is not read, moved or deleted.
+- **No migration, fresh start (owner decision):** the encrypted build starts with an empty database under a new file name; SQLCipher cannot open v1.0.0's plain `gummiband.db` with a key anyway. That old file is never read, migrated or deleted; it stays on disk unencrypted until the app is uninstalled.
+- **License notices:** the verbatim SQLCipher 4.20.0 (BSD 3-Clause) and OpenSSL 3.6.3 (Apache-2.0) texts are in `app/licenses/` and show under Overview > Licenses, below the version (`app/src/licenses.rs`; label translated, texts in English), with a line on the permissively licensed Rust crates.
 - **Host and tests:** a fixed test key (`db_key::HOST_KEY`); the same SQLCipher build runs the contract suite, the export round-trip and file tests that check the file holds no plaintext and needs the key.
 - **Debug and QA builds** use the same Keystore flow as release; the QA build has its own `gummiband-qa-enc.db` and `gummiband-qa-enc.key`.
 - The rollback journal is encrypted with the same key; temp files stay in memory (`SQLITE_TEMP_STORE=3` on Android). The JSON export stays plaintext (out of scope).
@@ -352,6 +353,6 @@ Each item was verified early in the build. All are resolved; the table keeps the
 | [#70 Translations](https://github.com/epsilonhalbe/gummiband/issues/70) | English, German and Brazilian Portuguese in Fluent files, a `t!` helper over `fluent-bundle`, the device language over JNI as a Dioxus context; core stays language-free; dates and numbers per language, the export unchanged. |
 | [#71 Habit-card redesign](https://github.com/epsilonhalbe/gummiband/issues/71) | One cerulean hue with a red-orange missed; levels shaded alike everywhere; Overview coloured by level; cards tinted at risk and broken, held still while a check-in is open; toggling level chips, versions as one list with the value in the log-value row; Achieved and Abandon on the card with a modal confirm. Prototype: branch `prototype/habit-card-redesign` (`c53f5ff`). |
 | [#75 GitHub releases](https://github.com/epsilonhalbe/gummiband/issues/75) | `mise run release:publish`, run locally; version from the workspace `Cargo.toml`, `versionCode = MAJOR*10000 + MINOR*100 + PATCH`, tags `vX.Y.Z`. |
-| [#79 Encrypt the database at rest](https://github.com/epsilonhalbe/gummiband/issues/79) | SQLCipher (Community Edition, BSD 3-Clause) under sqlx via `libsqlite3-sys`'s `bundled-sqlcipher-vendored-openssl`; a random 256-bit raw key wrapped by a non-exportable AES-GCM Android Keystore key, no user authentication; same flow in debug and QA builds, a fixed key on the host; new file names `gummiband-enc.db` / `gummiband-qa-enc.db`; the JSON export is the recovery path. Research: `doc/research/79-db-encryption.md`. |
+| [#79 Encrypt the database at rest](https://github.com/epsilonhalbe/gummiband/issues/79) | SQLCipher (Community Edition, BSD 3-Clause) under sqlx via `libsqlite3-sys`'s `bundled-sqlcipher-vendored-openssl`; a random 256-bit raw key wrapped by a non-exportable AES-GCM Android Keystore key, no user authentication; same flow in debug and QA builds, a fixed key on the host; new file names `gummiband-enc.db` / `gummiband-qa-enc.db` and a fresh start (no migration; the old plain `gummiband.db` is left alone); the JSON export is the recovery path; SQLCipher and OpenSSL license texts under Overview > Licenses. Research: `doc/research/79-db-encryption.md`. |
 
 The prototype and research branches are throwaway primary sources and are never merged.
