@@ -1,4 +1,5 @@
-//! Storage: sqlx + bundled SQLite behind the core `Persistence` seam.
+//! Storage: sqlx + bundled SQLCipher behind the core `Persistence` seam. The
+//! database is encrypted at rest with the key from `db_key` (#79).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -9,15 +10,20 @@ use gummiband_core::{
     VersionId,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteRow};
-use sqlx::{Row, SqlitePool};
+use sqlx::{ConnectOptions, Row, SqlitePool};
 use uuid::Uuid;
 
+use crate::db_key::DbKey;
+
+/// The encrypted database (#79). A new name: SQLCipher cannot open the
+/// plain `gummiband.db` of v1.0.0 with a key, and that file is left alone.
 #[cfg(not(feature = "qa"))]
-pub const DB_FILE: &str = "gummiband.db";
+pub const DB_FILE: &str = "gummiband-enc.db";
 /// A QA build keeps its own database: seed data never mixes with real data,
-/// and the first QA launch always starts from a fresh one.
+/// and the first QA launch always starts from a fresh one. Encrypted the same
+/// way, with its own key file.
 #[cfg(feature = "qa")]
-pub const DB_FILE: &str = "gummiband-qa.db";
+pub const DB_FILE: &str = "gummiband-qa-enc.db";
 
 /// Pure: where the database file lives inside an app data directory.
 pub fn db_path_in(data_dir: &Path) -> PathBuf {
@@ -38,21 +44,33 @@ pub fn db_path() -> Option<PathBuf> {
     Some(db_path_in(&std::env::temp_dir().join("gummiband-host")))
 }
 
-pub async fn open(path: &Path) -> Result<SqlitePool, sqlx::Error> {
+/// Open (or create) the encrypted database at `path` and migrate it.
+pub async fn open(path: &Path, key: &DbKey) -> Result<SqlitePool, sqlx::Error> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let opts = SqliteConnectOptions::new()
+    let opts = keyed(SqliteConnectOptions::new(), key)
         .filename(path)
         .create_if_missing(true)
         .foreign_keys(true);
     migrated(SqlitePoolOptions::new().connect_with(opts).await?).await
 }
 
+/// sqlx runs `PRAGMA key` first on every new connection of the pool (its
+/// pragma list puts `key` ahead of all others), so every connection is
+/// keyed before it touches the file. Statement logging is off: sqlx would
+/// log that pragma, key included, at debug level.
+fn keyed(opts: SqliteConnectOptions, key: &DbKey) -> SqliteConnectOptions {
+    opts.pragma("key", key.pragma_value())
+        .log_statements(log::LevelFilter::Off)
+        .log_slow_statements(log::LevelFilter::Off, std::time::Duration::MAX)
+}
+
 #[cfg(test)]
 /// In-memory database (single connection: each memory connection is its own db).
 pub async fn open_memory() -> Result<SqlitePool, sqlx::Error> {
-    let opts = SqliteConnectOptions::new()
+    let key = DbKey::from_bytes(crate::db_key::HOST_KEY);
+    let opts = keyed(SqliteConnectOptions::new(), &key)
         .in_memory(true)
         .foreign_keys(true);
     migrated(
@@ -595,6 +613,23 @@ mod tests {
         contract::run_all(|| async { SqlitePersistence::new(open_memory().await.unwrap()) }).await;
     }
 
+    /// #79: the same contract, export scenarios included, on encrypted files
+    /// (SQLCipher does not encrypt an in-memory database).
+    #[tokio::test]
+    async fn sqlx_adapter_satisfies_the_contract_on_an_encrypted_file() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = std::env::temp_dir().join(format!("gb-contract-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let n = AtomicUsize::new(0);
+        contract::run_all(|| async {
+            let path = dir.join(format!("{}.db", n.fetch_add(1, Ordering::Relaxed)));
+            let key = DbKey::from_bytes(crate::db_key::HOST_KEY);
+            SqlitePersistence::new(open(&path, &key).await.unwrap())
+        })
+        .await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// #50: one refresh of either screen costs the same store calls with 5
     /// habits as with 50. Two months of check-ins, not the two years the
     /// fake runs with: seeding goes one insert at a time and the count does
@@ -703,15 +738,63 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gb-test-{}", std::process::id()));
         let path = db_path_in(&dir);
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
-        let first = Habits::new(SqlitePersistence::new(open(&path).await.unwrap()));
+        let key = DbKey::from_bytes(crate::db_key::HOST_KEY);
+        let first = Habits::new(SqlitePersistence::new(open(&path, &key).await.unwrap()));
         first
             .save_habit(contract::draft("Read"), today)
             .await
             .unwrap();
-        let again = Habits::new(SqlitePersistence::new(open(&path).await.unwrap()));
+        let again = Habits::new(SqlitePersistence::new(open(&path, &key).await.unwrap()));
         let w = again.window(Cadence::Daily, today).await.unwrap();
         assert_eq!(w.len(), 1);
         assert_eq!(w[0].habit.title, "Read");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The engine is SQLCipher, not plain SQLite: the feature unification in
+    /// Cargo.toml took effect.
+    #[tokio::test]
+    async fn the_engine_is_sqlcipher() {
+        let pool = open_memory().await.unwrap();
+        let v: Option<String> = sqlx::query_scalar("PRAGMA cipher_version")
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+        assert!(v.is_some_and(|v| !v.is_empty()), "no SQLCipher");
+    }
+
+    /// #79: the file, and its journal, hold no plaintext, and only the right
+    /// key opens it.
+    #[tokio::test]
+    async fn the_file_is_encrypted_at_rest() {
+        let dir = std::env::temp_dir().join(format!("gb-enc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = db_path_in(&dir);
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        let key = DbKey::from_bytes(crate::db_key::HOST_KEY);
+        let pool = open(&path, &key).await.unwrap();
+        Habits::new(SqlitePersistence::new(pool.clone()))
+            .save_habit(contract::draft("Zebrastreifen"), today)
+            .await
+            .unwrap();
+        // Read every file while the pool is open, so a WAL or journal counts.
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+            assert!(!bytes.windows(13).any(|w| w == b"Zebrastreifen"));
+            assert!(!bytes.starts_with(b"SQLite format 3"));
+        }
+        pool.close().await;
+
+        let wrong = DbKey::from_bytes([1; crate::db_key::KEY_LEN]);
+        assert!(open(&path, &wrong).await.is_err(), "a wrong key opens it");
+        let plain = SqliteConnectOptions::new().filename(&path);
+        let unkeyed = async {
+            let pool = SqlitePoolOptions::new().connect_with(plain).await?;
+            sqlx::query("SELECT count(*) FROM habit")
+                .execute(&pool)
+                .await
+        };
+        assert!(unkeyed.await.is_err(), "no key opens it");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

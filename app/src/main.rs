@@ -11,6 +11,7 @@ mod back;
 mod check_in;
 mod confirm;
 mod db;
+mod db_key;
 mod i18n;
 mod icon;
 mod labels;
@@ -59,7 +60,9 @@ impl PartialEq for Store {
 
 async fn open_store() -> Result<Store, String> {
     let path = db::db_path().ok_or("no database path")?;
-    let pool = db::open(&path).await.map_err(|e| e.to_string())?;
+    // Created and wrapped by the Android Keystore on first start (#79).
+    let key = db_key::key_for(&path)?;
+    let pool = db::open(&path, &key).await.map_err(|e| e.to_string())?;
     Ok(Store(Rc::new(Habits::new(SqlitePersistence::new(pool)))))
 }
 
