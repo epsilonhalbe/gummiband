@@ -288,3 +288,11 @@ Auto Backup is switched off (`android:allowBackup="false"` in the custom manifes
 export is the backup. dx cannot set `<application>` attributes, hence `[application] android_manifest`;
 `mise run android:manifest-check` keeps that file in step with dx's template (see Setup). Changing the application id or
 signing key later means a new app: uninstall first.
+
+## License
+
+Gummiband is free software, licensed under the GNU General Public License, version 3 or (at your
+option) any later version (`GPL-3.0-or-later`); the full text is in [`LICENSE`](LICENSE). It has to be
+version 3: OpenSSL and several crates are Apache-2.0, which GPL-2.0 does not allow. Keep new
+dependencies GPL-3.0-compatible (no GPL-2.0-only). The app shows the license and a link to the source
+under Overview > Licenses, next to the third-party notices.
