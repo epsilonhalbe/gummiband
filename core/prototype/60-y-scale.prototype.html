@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE #60: value chart y-scale, current vs tighter</title>
+<style>
+  :root { --accent: #2a7ab0; --ink: #1d2329; --mute: #6b7681; --line: #e3e7eb; --target: #e07b2a; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.5 system-ui, -apple-system, sans-serif; color: var(--ink); margin: 0; background: #f7f8fa; }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 20px 60px; }
+  .proto { display: inline-block; font-size: 12px; font-weight: 600; letter-spacing: .04em; color: #fff; background: #b04a2a; padding: 2px 8px; border-radius: 4px; }
+  h1 { font-size: 22px; margin: 10px 0 4px; }
+  p.lead { color: var(--mute); margin: 0 0 22px; max-width: 760px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .tabs button { border: 1px solid var(--line); background: #fff; padding: 6px 12px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 14px; }
+  .tabs button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .about { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; }
+  .about b { display: block; margin-bottom: 2px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 760px) { .pair { grid-template-columns: 1fr; } }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card h2 { font-size: 15px; margin: 0 0 8px; }
+  .card h2 small { font-weight: 400; color: var(--mute); }
+  svg { width: 100%; height: auto; display: block; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 10px 0 0; font-size: 14px; }
+  dt { color: var(--mute); }
+  dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .better { color: #1f7a3d; font-weight: 600; }
+  .worse { color: #b04a2a; font-weight: 600; }
+  .free { margin-top: 22px; }
+  .free label { display: block; font-size: 14px; color: var(--mute); margin: 8px 0 2px; }
+  .free input { width: 100%; font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; }
+  .free button { margin-top: 10px; font: inherit; padding: 7px 16px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; }
+  .legend { font-size: 13px; color: var(--mute); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); vertical-align: middle; margin-right: 4px; }
+  .legend s { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--target); vertical-align: middle; margin: 0 4px 0 12px; }
+</style>
+</head>
+<body>
+<main>
+  <span class="proto">PROTOTYPE · throwaway · issue #60</span>
+  <h1>How tall should the value chart's axis be?</h1>
+  <p class="lead">
+    Today the axis adds 10% padding, picks one tick step, and rounds outward, so the axis often runs far past the data
+    (a weight series from 78 to 91 gets an axis from 70 to 100). The proposal tries several round tick steps and keeps the
+    <b>tightest</b> axis that still holds every value and target with <b>3 to 5 intervals</b>. A few pixels of margin
+    in the drawing keep edge dots from being cut off. Pick a case and compare the two charts.
+  </p>
+
+  <div class="tabs" id="tabs"></div>
+  <div class="about" id="about"></div>
+
+  <div class="pair">
+    <div class="card"><h2>Current <small>(main)</small></h2><div id="old"></div></div>
+    <div class="card"><h2>Proposed <small>(tighter)</small></h2><div id="new"></div></div>
+  </div>
+  <div class="legend"><i></i>logged value <s></s>target in effect</div>
+
+  <div class="card free">
+    <h2>Try your own numbers</h2>
+    <label for="vals">Logged values, oldest first (use a comma or space between values; leave a gap with an empty slot, e.g. "80,,81")</label>
+    <input id="vals" value="78, 80.5, 83, 85, 88, 91">
+    <label for="tgt">Target ladder: "position:value" steps, e.g. "0:95 3:90" (position counts the values from 0)</label>
+    <input id="tgt" value="0:85">
+    <button id="go">Show</button>
+  </div>
+</main>
+
+<script>
+// ---- Pure scale module (portable to core/src/value_chart.rs) -------------
+const Scale = (() => {
+  // The smallest 1, 2 or 5 × 10^k that is at least x (port of nice_step).
+  function niceStep(x) {
+    const base = Math.pow(10, Math.floor(Math.log10(x)));
+    for (const m of [1, 2, 5, 10]) if (m * base >= x * (1 - 1e-9)) return m * base;
+    return 10 * base;
+  }
+  function extent(values) {
+    if (!values.length) return null;
+    return [Math.min(...values), Math.max(...values)];
+  }
+  // Current main: 10% padding, step from range/3, rounded out.
+  function current(values) {
+    const e = extent(values); if (!e) return null;
+    const [min, max] = e;
+    const pad = max > min ? (max - min) * 0.1 : 1.0;
+    const lo = min - pad, hi = max + pad;
+    const step = niceStep((hi - lo) / 3);
+    return { lo: Math.floor(lo / step) * step, hi: Math.ceil(hi / step) * step, step };
+  }
+  // Proposal: try 1/2/5 × 10^k, keep 3–5 intervals, smallest span wins
+  // (ties: fewer intervals). No padding; the drawing adds a pixel margin.
+  function tight(values) {
+    const e = extent(values); if (!e) return null;
+    let [min, max] = e;
+    if (max === min) { // one level: open a small band around it
+      const d = min === 0 ? 1 : niceStep(Math.abs(min) * 0.01);
+      min -= d; max += d;
+    }
+    const k0 = Math.floor(Math.log10(max - min));
+    let best = null;
+    for (let k = k0 - 2; k <= k0 + 1; k++) {
+      for (const m of [1, 2, 5]) {
+        const step = m * Math.pow(10, k);
+        const lo = Math.floor(min / step + 1e-9) * step;
+        const hi = Math.ceil(max / step - 1e-9) * step;
+        const n = Math.round((hi - lo) / step);
+        if (n < 3 || n > 5) continue;
+        const span = hi - lo;
+        if (!best || span < best.hi - best.lo - 1e-9 ||
+            (Math.abs(span - (best.hi - best.lo)) < 1e-9 && n < Math.round((best.hi - best.lo) / best.step)))
+          best = { lo, hi, step };
+      }
+    }
+    return best || current(values); // never expected; keeps the demo honest
+  }
+  function ticks(s) {
+    const n = Math.round((s.hi - s.lo) / s.step);
+    return Array.from({ length: n + 1 }, (_, i) => +(s.lo + i * s.step).toFixed(10));
+  }
+  return { current, tight, ticks };
+})();
+
+// ---- Page (throwaway) ----------------------------------------------------
+const SCENARIOS = [
+  { name: "Weight 78–91, target 85", about: "The case from the issue: a typical weight series with one target. Today the axis runs from 70 to 100.",
+    values: [91, 89.5, 88, 86.4, 85, 83.2, 82, 80.5, 79, 78], ladder: [[0, 85]] },
+  { name: "70 and 100", about: "A wide range. Today it rounds out to 60–120, so half the chart is empty.",
+    values: [70, 78, 85, 92, 100], ladder: [] },
+  { name: "Flat series", about: "Every value is 80. Both versions need to make up a range around a single level.",
+    values: [80, 80, 80, 80, 80, 80], ladder: [] },
+  { name: "Single value", about: "Only one value has been logged so far.",
+    values: [82.4], ladder: [] },
+  { name: "Value far from target", about: "Values around 60–64 with a target of 85. The target has to stay visible, so the axis must include it.",
+    values: [60, 61.5, 62, 63.8, 64], ladder: [[0, 85]] },
+  { name: "Negative values", about: "A balance that crosses zero, e.g. −12 to +7.",
+    values: [-12, -8, -3, 1, 4, 7], ladder: [[0, 0]] },
+  { name: "Decreasing target ladder", about: "The target steps down 95 → 90 → 85 while the weight follows.",
+    values: [96, 94.5, 93, 91.8, 90.5, 89, 88, 87.2, 86], ladder: [[0, 95], [3, 90], [6, 85]] },
+  { name: "Small fractions", about: "Values between 0.2 and 0.5, like hours of a short habit.",
+    values: [0.2, 0.35, 0.3, 0.45, 0.5], ladder: [] },
+  { name: "Narrow 78–82", about: "The series from today's unit test: values from 78 to 82.",
+    values: [78, 82, 80], ladder: [] },
+];
+
+const fmt = v => Number.isInteger(v) ? String(v) : String(+v.toFixed(6));
+
+function chart(values, ladder, scale, marginPx) {
+  const W = 420, H = 230, L = 44, R = 12, T = 12, B = 14;
+  const iy0 = T + marginPx, iy1 = H - B - marginPx;          // drawable band
+  const y = v => iy1 - (v - scale.lo) / (scale.hi - scale.lo) * (iy1 - iy0);
+  const n = Math.max(values.length, 1);
+  const x = i => L + 12 + (n === 1 ? (W - L - R - 24) / 2 : i * (W - L - R - 24) / (n - 1));
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
+  for (const t of Scale.ticks(scale)) {
+    s += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="#e3e7eb"/>`;
+    s += `<text x="${L - 6}" y="${y(t) + 4}" font-size="12" text-anchor="end" fill="#6b7681">${fmt(t)}</text>`;
+  }
+  // target ladder as steps
+  ladder.forEach(([from, v], idx) => {
+    const to = idx + 1 < ladder.length ? ladder[idx + 1][0] : n - 1;
+    const x0 = n === 1 ? L + 12 : x(from), x1 = n === 1 ? W - R - 12 : x(Math.max(to, from));
+    s += `<line x1="${x0}" x2="${x1}" y1="${y(v)}" y2="${y(v)}" stroke="#e07b2a" stroke-width="2" stroke-dasharray="5 3"/>`;
+  });
+  const pts = values.map((v, i) => v == null ? null : [x(i), y(v)]);
+  let path = "";
+  pts.forEach((p, i) => { if (p) path += (i && pts[i - 1] ? "L" : "M") + p[0] + " " + p[1]; });
+  s += `<path d="${path}" fill="none" stroke="#2a7ab0" stroke-width="2"/>`;
+  pts.forEach(p => { if (p) s += `<circle cx="${p[0]}" cy="${p[1]}" r="4.5" fill="#2a7ab0"/>`; });
+  return s + "</svg>";
+}
+
+function stats(scale, all) {
+  const min = Math.min(...all), max = Math.max(...all);
+  const fill = max > min ? (max - min) / (scale.hi - scale.lo) : 0;
+  return { range: `${fmt(scale.lo)} to ${fmt(scale.hi)}`, step: fmt(scale.step),
+           intervals: Math.round((scale.hi - scale.lo) / scale.step), fill };
+}
+
+function render(values, ladder) {
+  const logged = values.filter(v => v != null);
+  const all = logged.concat(ladder.map(s => s[1]));
+  const oldS = Scale.current(all), newS = Scale.tight(all);
+  if (!oldS) { document.getElementById("old").textContent = document.getElementById("new").textContent = "No values."; return; }
+  const a = stats(oldS, all), b = stats(newS, all);
+  const cls = (better) => better ? ' class="better"' : "";
+  const pct = f => all.length && Math.max(...all) > Math.min(...all) ? Math.round(f * 100) + "%" : "n/a (one level)";
+  const box = (sc, st, other, margin) => chart(values, ladder, sc, margin) + `<dl>
+      <dt>Axis</dt><dd>${st.range}</dd>
+      <dt>Tick step</dt><dd>${st.step} (${st.intervals} intervals)</dd>
+      <dt>Data + target fill</dt><dd${cls(st.fill > other.fill + 0.005)}>${pct(st.fill)} of the axis</dd></dl>`;
+  document.getElementById("old").innerHTML = box(oldS, a, b, 0);
+  document.getElementById("new").innerHTML = box(newS, b, a, 6);
+}
+
+function parseValues(t) { return t.split(/[,\s]/).map(s => s.trim()).filter((s, i, arr) => s !== "" || (i > 0 && i < arr.length - 1)).map(s => s === "" ? null : +s).filter(v => v === null || isFinite(v)); }
+function parseLadder(t) { return t.trim() ? t.trim().split(/\s+/).map(p => p.split(":").map(Number)).filter(p => p.length === 2 && p.every(isFinite)) : []; }
+
+const tabs = document.getElementById("tabs");
+SCENARIOS.forEach((sc, i) => {
+  const b = document.createElement("button");
+  b.textContent = sc.name;
+  b.onclick = () => select(i);
+  tabs.appendChild(b);
+});
+function select(i) {
+  [...tabs.children].forEach((b, j) => b.classList.toggle("on", i === j));
+  const sc = SCENARIOS[i];
+  document.getElementById("about").innerHTML = `<b>${sc.name}</b>${sc.about}`;
+  document.getElementById("vals").value = sc.values.join(", ");
+  document.getElementById("tgt").value = sc.ladder.map(([p, v]) => `${p}:${v}`).join(" ");
+  render(sc.values, sc.ladder);
+}
+document.getElementById("go").onclick = () => {
+  [...tabs.children].forEach(b => b.classList.remove("on"));
+  document.getElementById("about").innerHTML = "<b>Your numbers</b>Edit the values or the targets and press Show again.";
+  render(parseValues(document.getElementById("vals").value), parseLadder(document.getElementById("tgt").value));
+};
+select(0);
+</script>
+</body>
+</html>
