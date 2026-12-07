@@ -213,8 +213,9 @@ fn HabitCard(
                     }
                 }
                 div {
-                    class: "relative shrink-0",
-                    style: "width: {days * PX_PER_DAY}px; height: {PLOT_H}px; font-size: 11px; color: {RING_COLOR};",
+                    // Grows to the card's edge so the lane lines run the full width.
+                    class: "relative shrink-0 grow",
+                    style: "min-width: {days * PX_PER_DAY}px; height: {PLOT_H}px; font-size: 11px; color: {RING_COLOR};",
                     for x in tick_xs.iter() {
                         div {
                             key: "{x}",

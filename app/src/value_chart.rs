@@ -156,11 +156,12 @@ pub fn ValueCard(
                     }
                 }
                 div {
-                    class: "relative shrink-0",
-                    style: "width: {plot_w}px; height: {PLOT_H}px; color: {LINE_COLOR};",
+                    // Grows to the card's edge so the value lines run the full width.
+                    class: "relative shrink-0 grow",
+                    style: "min-width: {plot_w}px; height: {PLOT_H}px; color: {LINE_COLOR};",
                     svg {
                         class: "absolute inset-0",
-                        width: "{plot_w}",
+                        width: "100%",
                         height: "{PLOT_H}",
                         for x in tick_xs.iter() {
                             line {
@@ -177,7 +178,7 @@ pub fn ValueCard(
                             line {
                                 key: "{t}",
                                 x1: "0",
-                                x2: "{plot_w}",
+                                x2: "100%",
                                 y1: "{y_of(&scale, *t)}",
                                 y2: "{y_of(&scale, *t)}",
                                 stroke: "currentColor",
@@ -186,7 +187,7 @@ pub fn ValueCard(
                         }
                         line {
                             x1: "0",
-                            x2: "{plot_w}",
+                            x2: "100%",
                             y1: "{DATA_BOTTOM + 8}",
                             y2: "{DATA_BOTTOM + 8}",
                             stroke: "currentColor",
