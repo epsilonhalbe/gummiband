@@ -9,6 +9,7 @@ use gummiband_core::chart::{HIT_RADIUS, PX_PER_DAY, nearest};
 use gummiband_core::value_chart::{self, YScale};
 use gummiband_core::{HabitHistory, PeriodState};
 
+use crate::i18n::{Lang, t, use_lang};
 use crate::labels::{target_text, value_text};
 use crate::marker::{Marker, MarkerKind};
 use crate::readout::{select, use_selection};
@@ -42,9 +43,10 @@ fn kind_of(state: PeriodState) -> MarkerKind {
     }
 }
 
-/// "80" rather than "80.0", and no float noise from the tick arithmetic.
-fn num_text(v: f64) -> String {
-    format!("{}", (v * 1e6).round() / 1e6)
+/// "80" rather than "80.0", and no float noise from the tick arithmetic;
+/// "82,5" in German and Portuguese.
+fn num_text(lang: Lang, v: f64) -> String {
+    lang.number((v * 1e6).round() / 1e6)
 }
 
 #[component]
@@ -55,6 +57,7 @@ pub fn ValueCard(
     days: i64,
     tick_xs: Vec<i64>,
 ) -> Element {
+    let lang = use_lang();
     let habit = history.habit.clone();
     let Some(tracker) = habit.tracker.clone() else {
         return rsx! {};
@@ -87,7 +90,7 @@ pub fn ValueCard(
                 span {
                     class: "text-xs whitespace-nowrap",
                     style: "color: {TARGET_COLOR};",
-                    "target {target_text(&t, &unit).trim_end()}"
+                    {t!(lang, "value-chart-target", target = target_text(lang, &t, &unit).trim_end().to_string())}
                 }
             }
         }
@@ -100,7 +103,7 @@ pub fn ValueCard(
                 p {
                     class: "sticky left-0 px-2 py-3 text-sm opacity-70",
                     style: "width: 100cqw;",
-                    "No values in this range."
+                    {t!(lang, "value-chart-empty")}
                 }
             }
         };
@@ -148,7 +151,7 @@ pub fn ValueCard(
                             key: "{t}",
                             class: "absolute opacity-70",
                             style: "right: 6px; top: {y_of(&scale, *t).round()}px; margin-top: -0.6em;",
-                            "{num_text(*t)}"
+                            {num_text(lang, *t)}
                         }
                     }
                 }
@@ -218,7 +221,7 @@ pub fn ValueCard(
                                 y: "{y_of(&scale, s.value) - 4.0}",
                                 font_size: "10",
                                 fill: TARGET_COLOR,
-                                "{s.direction.symbol()} {num_text(s.value)} {unit}"
+                                "{s.direction.symbol()} {num_text(lang, s.value)} {unit}"
                             }
                         }
                         for (i , points) in runs.iter().enumerate() {
@@ -262,8 +265,8 @@ pub fn ValueCard(
                             key: "m{i}",
                             kind: kind_of(history.points[d.point].state),
                             label: match d.value {
-                                Some(v) => format!("{} on day {}", value_text(v, &unit), d.x + 1),
-                                None => format!("missed on day {}", d.x + 1),
+                                Some(v) => t!(lang, "value-chart-point", value = value_text(lang, v, &unit), day = d.x + 1),
+                                None => t!(lang, "value-chart-missed", day = d.x + 1),
                             },
                             class: "absolute",
                             style: format!(

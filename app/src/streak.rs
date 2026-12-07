@@ -5,6 +5,8 @@
 use dioxus::prelude::*;
 use gummiband_core::Streak;
 
+use crate::i18n::{Lang, t, use_lang};
+
 /// How a habit's streak is doing. The card and its badge take this state's
 /// colours so a risk or a reset is seen without reading the number.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -60,21 +62,28 @@ impl Health {
 /// solid red-orange "🔥 0" when the streak is broken.
 #[component]
 pub fn StreakView(streak: Streak) -> Element {
+    let lang = use_lang();
     let health = Health::of(streak);
-    let (text, said) = match health {
-        Health::Steady => (streak.count.to_string(), streak.count.to_string()),
-        Health::AtRisk => (
-            format!("{} at risk", streak.count),
-            format!("{} at risk", streak.count),
-        ),
-        Health::Broken => (streak.count.to_string(), "broken".to_string()),
-    };
+    let (text, said) = badge_text(lang, streak);
     rsx! {
         span {
             class: "badge border-0 font-semibold whitespace-nowrap {health.badge()}",
-            aria_label: "Streak {said}",
+            aria_label: "{said}",
             "🔥 {text}"
         }
+    }
+}
+
+/// What the badge shows after the flame, and what a screen reader says.
+fn badge_text(lang: Lang, streak: Streak) -> (String, String) {
+    let count = streak.count;
+    match Health::of(streak) {
+        Health::Steady => (count.to_string(), t!(lang, "streak-label", count = count)),
+        Health::AtRisk => (
+            t!(lang, "streak-at-risk", count = count),
+            t!(lang, "streak-label-at-risk", count = count),
+        ),
+        Health::Broken => (count.to_string(), t!(lang, "streak-label-broken")),
     }
 }
 
@@ -96,6 +105,26 @@ mod tests {
         assert_eq!(Health::of(streak(0, false, false)), Health::Steady);
         assert_eq!(Health::of(streak(3, true, false)), Health::AtRisk);
         assert_eq!(Health::of(streak(0, false, true)), Health::Broken);
+    }
+
+    #[test]
+    fn the_badge_reads_in_the_language() {
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let at_risk = streak(3, true, false);
+        assert_eq!(
+            badge_text(Lang::En, at_risk),
+            pair("3 at risk", "Streak 3 at risk")
+        );
+        assert_eq!(
+            badge_text(Lang::En, streak(3, false, false)),
+            pair("3", "Streak 3")
+        );
+        assert_eq!(
+            badge_text(Lang::En, streak(0, false, true)),
+            pair("0", "Streak broken")
+        );
+        assert_eq!(badge_text(Lang::De, at_risk).0, "3 in Gefahr");
+        assert_eq!(badge_text(Lang::PtBr, at_risk).0, "3 em risco");
     }
 
     #[test]

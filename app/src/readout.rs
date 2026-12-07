@@ -6,6 +6,8 @@
 use dioxus::prelude::*;
 use gummiband_core::{Habit, HabitId, HistoryPoint, Period, Readout, readout};
 
+use crate::check_in::version_text;
+use crate::i18n::{t, use_lang};
 use crate::labels::{panel_title, target_since, target_text, value_text};
 use crate::marker::{Marker, MarkerKind};
 
@@ -53,27 +55,29 @@ pub fn select(mut selection: SelectionSignal, habit: &Habit, point: &HistoryPoin
 
 #[component]
 pub fn ReadoutView() -> Element {
+    let lang = use_lang();
     let selection = use_selection();
     let Some(s) = selection() else {
         return rsx! {};
     };
     let r = &s.readout;
-    let date = panel_title(r.period);
+    let date = panel_title(lang, r.period);
     let version = r.version.as_ref().map(|v| {
+        let text = version_text(lang, &v.text, v.log_value);
         if v.archived {
-            format!("{} (archived version)", v.text)
+            t!(lang, "readout-archived-version", version = text)
         } else {
-            v.text.clone()
+            text
         }
     });
-    let level = r.level.map_or("missed", |l| l.as_str());
     let kind = r.level.map_or(MarkerKind::Missed, MarkerKind::of_level);
-    let value = r.value.as_ref().map(|v| value_text(v.value, &v.unit));
+    let level = kind.label(lang);
+    let value = r.value.as_ref().map(|v| value_text(lang, v.value, &v.unit));
     let target = r.target.as_ref().map(|t| {
         format!(
             "{} {}",
-            target_text(&t.target, &t.unit).trim_end(),
-            target_since(&t.target)
+            target_text(lang, &t.target, &t.unit).trim_end(),
+            target_since(lang, &t.target)
         )
     });
     let hit = r.target.as_ref().and_then(|t| t.hit);
@@ -83,7 +87,7 @@ pub fn ReadoutView() -> Element {
                 b { "{s.title}" }
                 span { "{date}" }
                 span { class: "flex items-center gap-1 font-semibold",
-                    Marker { kind, label: level.to_string(), class: kind.tone() }
+                    Marker { kind, label: level.clone(), class: kind.tone() }
                     "{level}"
                 }
             }
@@ -96,14 +100,14 @@ pub fn ReadoutView() -> Element {
                         span { class: "font-semibold", "{value}" }
                     }
                     if let Some(target) = target {
-                        span { "target {target}" }
+                        span { {t!(lang, "readout-target", target = target)} }
                     }
                     match hit {
                         Some(true) => rsx! {
-                            span { class: "font-semibold", "\u{2713} hit" }
+                            span { class: "font-semibold", "\u{2713} " {t!(lang, "readout-hit")} }
                         },
                         Some(false) => rsx! {
-                            span { class: "font-semibold", "\u{2717} not hit" }
+                            span { class: "font-semibold", "\u{2717} " {t!(lang, "readout-not-hit")} }
                         },
                         None => rsx! {},
                     }

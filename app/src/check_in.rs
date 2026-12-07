@@ -7,11 +7,13 @@
 //! version's row, so a value is only ever recorded with that version.
 
 use dioxus::prelude::*;
-use gummiband_core::{Cell, CheckInError, Habit, Level, PeriodState, VersionId};
+use gummiband_core::{Cell, CheckInError, Habit, Level, PeriodState, Version, VersionId};
 
+use crate::i18n::{Lang, t, use_lang};
 use crate::icon::{Icon, IconKind};
 use crate::labels::{target_since, target_text};
 use crate::marker::{Marker, MarkerKind};
+use crate::messages::{check_in_error, error_text, level_name};
 use crate::{Store, today};
 
 /// How far the value stepper moves per tap.
@@ -112,12 +114,22 @@ fn pick(habit: &Habit, level: Level, value: Option<f64>) -> Pick {
     }
 }
 
-fn label(level: Level) -> &'static str {
-    match level {
-        Level::Mini => "Mini",
-        Level::Plus => "Plus",
-        Level::Elite => "Elite",
+/// A version as the user reads it. The log-value version's stored text is
+/// English ("Log Weight"), so it is shown from its tracker name instead.
+pub fn version_text(lang: Lang, text: &str, log_value: bool) -> String {
+    if log_value {
+        t!(
+            lang,
+            "version-log-value",
+            tracker = gummiband_core::log_value_name(text)
+        )
+    } else {
+        text.to_string()
     }
+}
+
+fn shown_text(lang: Lang, v: &Version) -> String {
+    version_text(lang, &v.text, v.log_value)
 }
 
 /// The panel for one cell of one habit. `on_change` fires after each save
@@ -134,6 +146,7 @@ pub fn CheckInPanel(
     on_clear: EventHandler<()>,
     on_close: EventHandler<()>,
 ) -> Element {
+    let lang = use_lang();
     let mut error = use_signal(|| None::<String>);
     // Rejections that need no storage call: the cell itself says why.
     let refusal = match cell.state {
@@ -144,8 +157,8 @@ pub fn CheckInPanel(
     if let Some(why) = refusal {
         return rsx! {
             div { class: "alert alert-warning flex justify-between", id: "check-in-panel",
-                span { "{why}" }
-                button { class: "btn btn-sm", onclick: move |_| on_close.call(()), "Close" }
+                span { {check_in_error(lang, why)} }
+                button { class: "btn btn-sm", onclick: move |_| on_close.call(()), {t!(lang, "check-in-close")} }
             }
         };
     }
@@ -187,7 +200,11 @@ pub fn CheckInPanel(
             let log_value = is_log(version);
             // The log-value version is the value: it cannot go without one.
             if log_value && value.is_none() {
-                error.set(Some(format!("Enter your {log_name} to check in.")));
+                error.set(Some(t!(
+                    lang,
+                    "check-in-enter-value",
+                    tracker = log_name.as_str()
+                )));
                 nonce += 1;
                 return;
             }
@@ -208,7 +225,7 @@ pub fn CheckInPanel(
                         error.set(None);
                         on_change.call(());
                     }
-                    Err(e) => error.set(Some(e.to_string())),
+                    Err(e) => error.set(Some(error_text(lang, &e))),
                 }
             });
         }
@@ -238,13 +255,13 @@ pub fn CheckInPanel(
                         on_change.call(());
                         on_clear.call(());
                     }
-                    Err(e) => error.set(Some(e.to_string())),
+                    Err(e) => error.set(Some(error_text(lang, &e))),
                 }
             });
         }
     };
 
-    let date = crate::labels::panel_title(cell.period);
+    let date = crate::labels::panel_title(lang, cell.period);
     // An archived version shows only where it is already chosen.
     let rows: Vec<_> = level
         .map(|l| {
@@ -292,17 +309,17 @@ pub fn CheckInPanel(
                         // Shaded by level, except on the picked chip: white on primary.
                         Marker {
                             kind: MarkerKind::of_level(l),
-                            label: l.as_str(),
+                            label: MarkerKind::of_level(l).label(lang),
                             decorative: true,
                             class: if level == Some(l) { "" } else { MarkerKind::of_level(l).tone() },
                         }
-                        "{label(l)}"
+                        {level_name(lang, l)}
                     }
                 }
                 button {
                     id: "clear",
                     class: "btn btn-sm w-full bg-base-100 px-0 disabled:border-base-300! disabled:bg-base-100! disabled:opacity-40",
-                    aria_label: "Clear check-in",
+                    aria_label: t!(lang, "check-in-clear"),
                     disabled: level.is_none(),
                     onclick: {
                         let clear = clear.clone();
@@ -337,10 +354,10 @@ pub fn CheckInPanel(
                                         }
                                     }
                                 },
-                                span { class: "min-w-0 flex-1", "{v.text}" }
+                                span { class: "min-w-0 flex-1", {shown_text(lang, &v)} }
                                 if v.log_value {
                                     span { class: "rounded-full bg-cerulean-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-cerulean-700",
-                                        "tracker"
+                                        {t!(lang, "version-tracker-badge")}
                                     }
                                 }
                                 span { class: "flex w-[1.15em] shrink-0 text-cerulean-600",
@@ -355,7 +372,7 @@ pub fn CheckInPanel(
                                         button {
                                             class: "btn btn-sm btn-square bg-base-100",
                                             id: "value-dec",
-                                            aria_label: "Less",
+                                            aria_label: t!(lang, "check-in-less"),
                                             disabled: value.is_none(),
                                             onclick: {
                                                 let save = save.clone();
@@ -378,7 +395,7 @@ pub fn CheckInPanel(
                                             inputmode: "decimal",
                                             // Re-keyed on the saved value so a tap refreshes the field.
                                             key: "{value:?}-{nonce}",
-                                            value: value.map_or(String::new(), |v| v.to_string()),
+                                            value: value.map_or(String::new(), |v| lang.number(v)),
                                             onchange: {
                                                 let save = save.clone();
                                                 let (id, level) = (v.id, v.level);
@@ -386,7 +403,7 @@ pub fn CheckInPanel(
                                                     ValueInput::Number(n) => save(level, id, Some(n)),
                                                     ValueInput::Clear => save(level, id, None),
                                                     ValueInput::Invalid => {
-                                                        error.set(Some("Enter a number, such as 82.6.".into()));
+                                                        error.set(Some(t!(lang, "check-in-not-a-number", example = lang.number(82.6))));
                                                         // Re-key the field so it shows the stored value again.
                                                         nonce += 1;
                                                     }
@@ -396,7 +413,7 @@ pub fn CheckInPanel(
                                         button {
                                             class: "btn btn-sm btn-square bg-base-100",
                                             id: "value-inc",
-                                            aria_label: "More",
+                                            aria_label: t!(lang, "check-in-more"),
                                             disabled: value.is_none(),
                                             onclick: {
                                                 let save = save.clone();
@@ -413,7 +430,7 @@ pub fn CheckInPanel(
                                     }
                                     if value.is_none() {
                                         p { class: "mt-1.5 text-sm text-muted", id: "log-value-hint",
-                                            "Enter your {tracker.name} to check in."
+                                            {t!(lang, "check-in-enter-value", tracker = tracker.name.as_str())}
                                         }
                                     }
                                 }
@@ -425,14 +442,14 @@ pub fn CheckInPanel(
             if let (Some(tracker), Some(target)) = (&habit.tracker, cell.target) {
                 div { class: "flex items-center gap-2 text-sm", id: "target",
                     span { class: "text-muted",
-                        "Target {target_text(&target, &tracker.unit)} {target_since(&target)}"
+                        {t!(lang, "check-in-target", target = target_text(lang, &target, &tracker.unit), since = target_since(lang, &target))}
                     }
                     match cell.hit {
                         Some(true) => rsx! {
-                            span { class: "badge border-0 bg-cerulean-100 text-cerulean-900", id: "target-hit", "target hit" }
+                            span { class: "badge border-0 bg-cerulean-100 text-cerulean-900", id: "target-hit", {t!(lang, "target-hit")} }
                         },
                         Some(false) => rsx! {
-                            span { class: "badge badge-ghost", id: "target-missed", "not hit" }
+                            span { class: "badge badge-ghost", id: "target-missed", {t!(lang, "target-not-hit")} }
                         },
                         None => rsx! {},
                     }
@@ -449,7 +466,7 @@ pub fn CheckInPanel(
                         class: "btn btn-sm btn-primary",
                         id: "done",
                         onclick: move |_| on_close.call(()),
-                        "Done"
+                        {t!(lang, "check-in-done")}
                     }
                 }
             }
@@ -605,6 +622,21 @@ mod tests {
         assert_eq!(carried_value(true, Some(80.5)), Some(80.5));
         assert_eq!(carried_value(false, Some(80.5)), None);
         assert_eq!(carried_value(false, None), None);
+    }
+
+    #[test]
+    fn the_log_value_version_reads_in_the_language() {
+        assert_eq!(version_text(Lang::En, "Log Weight", true), "Log Weight");
+        assert_eq!(
+            version_text(Lang::De, "Log Weight", true),
+            "Weight eintragen"
+        );
+        assert_eq!(version_text(Lang::PtBr, "Log Peso", true), "Registrar Peso");
+        // A version the user wrote stays as written.
+        assert_eq!(
+            version_text(Lang::De, "Log off early", false),
+            "Log off early"
+        );
     }
 
     #[test]
