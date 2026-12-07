@@ -165,6 +165,16 @@ Tapping a future period or a gap rejects with a short message. Backfill is the s
 
 **Readout.** Tapping a point or a ✕ shows its date, level, version, value and the target in effect. There is no zoom or pan.
 
+### 4.4 Language
+
+The UI speaks **English, German and Brazilian Portuguese** and follows the device language, read once at start: `de-*` gets German, any `pt-*` Brazilian Portuguese (the only Portuguese shipped), anything else English. English is also the fallback for a message a language lacks. There is no language setting in the app; changing Android's language applies at the next start.
+
+- **Dates** follow the language: "16 Nov" / "16. Nov." / "16 de nov.", ISO weeks "W47" / "KW 47" / "Sem. 47" in the strip and "Week 47" / "KW 47" / "Semana 47" in headings, weekday letters M T W T F S S / M D M D F S S / S T Q Q S S D (Monday first).
+- **Numbers**: German and Portuguese show values, targets and the value chart's axis with a decimal comma ("82,6 kg"); input accepts either separator in every language. No thousands grouping.
+- **What the user typed stays as typed**: habit titles, versions, tracker names and units. The log-value version is the exception: its stored text is "Log <name>" (English, also in the export) and the app shows it from the tracker name ("Gewicht eintragen", "Registrar Peso").
+- **The export is language-free**: the JSON keys, levels, statuses and numbers never change with the language. Only the share sheet's title is translated.
+- The debug-only QA tools (#52) stay English.
+
 ## 5. Export
 
 A single JSON document handed to the Android share sheet as plain text. It includes **every habit, achieved and abandoned ones too, with archived versions**.
@@ -237,12 +247,21 @@ One deep module, `Habits<P: Persistence>`, is the only thing the UI calls. `toda
 - **Charts:** hand-rolled SVG in `rsx!`. A pure, unit-tested function splits a habit's points into runs of consecutive periods; with the point-plot progress chart it serves only the value-chart lines.
 - **Export:** the share sheet through `manganis::android::with_activity` and the `jni` crate (no Kotlin), behind an **`Exporter`** trait with a JNI implementation on Android and a fake in tests, next to a host-testable `export_json` function.
 
+### Translations (#70)
+- **Messages** live in `app/locales/<tag>.ftl` ([Fluent](https://projectfluent.org)), one file per language, bundled with `include_str!`. Keys are English and grouped by screen; Fluent handles plurals ("1 perdido", "3 perdidos") and word order. Code names a message with `t!(lang, "key", name = value)` (`app/src/i18n.rs`), a small helper over `fluent-bundle`; a key picked at run time is written `k!("key")`.
+- **Why not `dioxus-i18n`**: its 0.5 and 0.6 releases do support dioxus 0.7, but they keep the bundles in Signals, so every lookup needs a running Dioxus app. The helper takes the language as a plain argument instead, so dates, numbers and error texts are unit-tested on the host.
+- **The language** is an enum `Lang`, read once in `App` from `Locale.getDefault().toLanguageTag()` over JNI (`app/src/i18n/android.rs`, the same `with_activity` route as the share sheet) and provided as a Dioxus context (`use_lang()`). The mapping from the device tag is pure and tested.
+- **Core stays language-free.** Its refusals (`CheckInError`, `TrackerError`, `TargetError`, `ArchiveError`), form errors (`FormRule`, with the level from the field), cadences, levels and chart ranges are enums; `app/src/messages.rs` maps every variant to a key. Their English `Display` stays for logs and tests, and the English messages read the same.
+- **Dates and numbers**: month and weekday names are tables per language in `app/src/labels.rs` (not chrono's `unstable-locales`, which pulls in every CLDR locale); the word order is a pattern in the `.ftl` files. `Lang::number` sets the decimal separator; numbers reach Fluent pre-formatted as text, counts as numbers for the plural rules.
+- **Adding a language**: copy `app/locales/en.ftl` to `app/locales/<tag>.ftl` and translate every message; add a `Lang` variant with its tag, `.ftl` file, decimal separator and device-tag mapping (`app/src/i18n.rs`); add its weekday letters, short weekdays and month names in `app/src/labels.rs`, with a test for its date patterns; exclude the file from `typos` in `.typos.toml`. The tests fail until every key and variable is there.
+
 ## 7. Testing
 
 - **TDD through the facade**, using the in-memory fake `Persistence`.
 - **Contract tests** run the same suite against the fake and against sqlx.
 - **`proptest`** for period and streak math, especially ISO week-year edges.
 - Chart point and segment logic is pure and unit-tested.
+- **Translations:** a test checks that every language has the same keys with the same variables, that every key the code names exists and that every message is used; date and number formatting is tested per language. Tests outside the translation modules run in English.
 - **No automated UI tests in v1**; components stay thin over the facade and are checked by hand on a device or emulator.
 
 ## 8. Defaults the build can rely on
@@ -295,6 +314,7 @@ Nothing below blocks the spec, but each must be verified early in the build, bef
 | [#10 Chart look and interaction](https://github.com/epsilonhalbe/gummiband/issues/10) | Overview with a floating header, point plot with ✕ for missed, 10 px per day with scrolling, stepped target on value charts. Prototype: branch `prototype/charts` (`83a0dd3`; three variants at `dbf93a7`). |
 | [#11 Habit form: setting a target over time](https://github.com/epsilonhalbe/gummiband/issues/11) | Dated target ladder, rules for creating, editing and showing steps. |
 | [#65 Tracked habits: one mini version is always "log the value"](https://github.com/epsilonhalbe/gummiband/issues/65) | The protected log-value mini version: a real, marked version row (`version.log_value`, export `logValue`), listed first, required value in a check-in. |
+| [#70 Translations](https://github.com/epsilonhalbe/gummiband/issues/70) | English, German and Brazilian Portuguese in Fluent files, a `t!` helper over `fluent-bundle`, the device language over JNI as a Dioxus context; core stays language-free; dates and numbers per language, the export unchanged. |
 
 | Habit-card redesign (no ticket yet) | One cerulean hue with a red-orange missed; levels shaded alike everywhere; Overview coloured by level; cards tinted at risk and broken, held still while a check-in is open; toggling level chips, versions as one list with the value in the log-value row; Achieved and Abandon on the card with a modal confirm. Prototype: branch `prototype/habit-card-redesign` (`c53f5ff`). |
 
