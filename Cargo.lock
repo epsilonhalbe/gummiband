@@ -2093,6 +2093,7 @@ version = "0.9.1"
 dependencies = [
  "chrono",
  "proptest",
+ "serde_json",
  "tokio",
  "uuid",
 ]

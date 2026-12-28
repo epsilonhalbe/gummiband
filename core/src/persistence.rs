@@ -1,6 +1,6 @@
 use crate::{
-    ArchiveError, Cadence, CheckIn, Habit, HabitId, HabitUpdate, NewHabit, Period, StatusChange,
-    VersionId,
+    ArchiveError, Cadence, CheckIn, Habit, HabitId, HabitUpdate, ImportError, NewHabit, Period,
+    StatusChange, VersionId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +42,16 @@ pub trait Persistence {
         habit: HabitId,
         history: Vec<StatusChange>,
     ) -> Result<Habit, StorageError>;
+    /// Store habits and check-ins exactly as given, ids included (a restored
+    /// export, #95), all or nothing. The emptiness check and the writes are
+    /// one atomic step: a store that holds habits returns
+    /// `Ok(Err(ImportError::NotEmpty))` and is left as it was. The caller has
+    /// validated that the data is consistent.
+    async fn import(
+        &self,
+        habits: Vec<Habit>,
+        check_ins: Vec<CheckIn>,
+    ) -> Result<Result<(), ImportError>, StorageError>;
     /// Mark a version of a habit archived and return the stored habit, unless
     /// it is the only active version of its level: then nothing changes and
     /// `Ok(Err(ArchiveError::LastActive(_)))` comes back. The check and the

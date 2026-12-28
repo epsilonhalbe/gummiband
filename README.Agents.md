@@ -100,7 +100,7 @@ research in `doc/research/79-db-encryption.md`, design in `doc/PRD.md` section 6
 **Recovery.** The database can only be read with the Keystore key of this install on this device.
 Uninstalling the app, a factory reset, or (rarely) an OS update or Keystore failure loses that key,
 and the database is then unreadable for good; the app shows a database error instead of starting
-over. The JSON export (Overview, share sheet) is the backup: export regularly. There is no import yet.
+over. The JSON export (Overview, share sheet) is the backup: export regularly. Overview > Import JSON restores one into an empty app (#95).
 
 To inspect a database on a debuggable build, pull it with
 `adb shell run-as me.diceand.gummiband cat files/gummiband-enc.db > copy.db`; plain `sqlite3` says

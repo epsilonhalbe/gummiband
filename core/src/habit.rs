@@ -298,13 +298,7 @@ impl Habit {
 
     /// Whether the habit is active in `period`; otherwise the period is a gap.
     pub fn is_active(&self, period: Period) -> bool {
-        period >= self.created
-            && self
-                .history
-                .iter()
-                .rev()
-                .find(|c| c.from <= period)
-                .is_none_or(|c| c.status == Status::Active)
+        period >= self.created && active_in(&self.history, period)
     }
 
     /// State of `period` given the `current` period. The check-in lookup joins
@@ -328,4 +322,14 @@ impl Habit {
             PeriodState::Missed
         }
     }
+}
+
+/// Whether the last change in force at `period` is `Active`; `history` goes
+/// forward in time. Does not look at the habit's first period.
+pub(crate) fn active_in(history: &[StatusChange], period: Period) -> bool {
+    history
+        .iter()
+        .rev()
+        .find(|c| c.from <= period)
+        .is_none_or(|c| c.status == Status::Active)
 }

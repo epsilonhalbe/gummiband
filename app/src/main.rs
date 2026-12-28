@@ -14,6 +14,7 @@ mod db;
 mod db_key;
 mod i18n;
 mod icon;
+mod import;
 mod labels;
 mod licenses;
 mod marker;

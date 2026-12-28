@@ -32,7 +32,9 @@ Good to know before you rely on it:
 - **Everything stays on the device**, encrypted at rest with a key held in the Android Keystore.
   No account, no sync, no network.
 - **Export is your only backup.** Overview > Export JSON. Uninstalling or a factory reset makes the
-  database unreadable for good, and there is no import yet.
+  database unreadable for good. Overview > Import JSON puts an export back, into an empty app
+  only; a file that is wrong is refused whole, with every problem listed (so you can also let an
+  assistant write your habits as JSON: see `doc/PRD.md` section 5).
 - It is a personal project at version 0.x: expect rough edges.
 
 ## Build it yourself

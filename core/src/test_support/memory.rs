@@ -3,8 +3,9 @@ use std::sync::Mutex;
 use uuid::Uuid;
 
 use crate::{
-    ArchiveError, Cadence, CheckIn, Habit, HabitId, HabitUpdate, Level, LogValueChange, NewHabit,
-    Period, Persistence, Status, StatusChange, StorageError, Version, VersionId,
+    ArchiveError, Cadence, CheckIn, Habit, HabitId, HabitUpdate, ImportError, Level,
+    LogValueChange, NewHabit, Period, Persistence, Status, StatusChange, StorageError, Version,
+    VersionId,
 };
 
 /// A deterministic id in UUID v4 shape: `kind` 1 for habits, 2 for versions.
@@ -64,6 +65,20 @@ impl Persistence for MemoryPersistence {
         };
         habits.push(habit.clone());
         Ok(habit)
+    }
+
+    async fn import(
+        &self,
+        habits: Vec<Habit>,
+        check_ins: Vec<CheckIn>,
+    ) -> Result<Result<(), ImportError>, StorageError> {
+        let mut stored = self.habits.lock().unwrap();
+        if !stored.is_empty() {
+            return Ok(Err(ImportError::NotEmpty));
+        }
+        stored.extend(habits);
+        self.check_ins.lock().unwrap().extend(check_ins);
+        Ok(Ok(()))
     }
 
     async fn habits(&self, cadence: Cadence) -> Result<Vec<Habit>, StorageError> {
