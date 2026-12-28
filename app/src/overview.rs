@@ -43,33 +43,29 @@ pub fn OverviewScreen(store: Store) -> Element {
                 },
                 {t!(lang, "export-button")}
             }
-            // A file input in the WebView: Android's own document picker opens,
-            // and the chosen file's text comes back through `eval`.
-            label {
+            button {
                 id: "import-json",
                 class: "btn btn-outline w-full mt-2",
+                onclick: move |_| {
+                    let habits = import_store.0.clone();
+                    spawn(async move {
+                        let result = match pick_text().await {
+                            // Dismissing the picker is not an error.
+                            Ok(None) => return,
+                            Ok(Some(text)) => crate::import::restore(&habits, &text, lang).await,
+                            Err(()) => Err(t!(lang, "import-unreadable")),
+                        };
+                        if result.is_ok() {
+                            imported += 1;
+                        }
+                        restored.set(Some(result));
+                        // Under the tab bar otherwise: bring the result into view.
+                        let _ = document::eval(
+                            "setTimeout(() => document.getElementById('import-result')?.scrollIntoView({ block: 'center' }), 100);",
+                        );
+                    });
+                },
                 {t!(lang, "import-button")}
-                input {
-                    id: "{IMPORT_INPUT}",
-                    r#type: "file",
-                    accept: ".json,application/json,text/plain",
-                    class: "hidden",
-                    onchange: move |_| {
-                        let habits = import_store.0.clone();
-                        spawn(async move {
-                            let result = match pick_text().await {
-                                // Dismissing the picker is not an error.
-                                Ok(None) => return,
-                                Ok(Some(text)) => crate::import::restore(&habits, &text, lang).await,
-                                Err(()) => Err(t!(lang, "import-unreadable")),
-                            };
-                            if result.is_ok() {
-                                imported += 1;
-                            }
-                            restored.set(Some(result));
-                        });
-                    },
-                }
             }
             match restored() {
                 None => rsx! {},
@@ -80,7 +76,7 @@ pub fn OverviewScreen(store: Store) -> Element {
                 },
                 Some(Err(e)) => rsx! {
                     div { id: "import-result", role: "alert", class: "alert alert-error mt-2",
-                        pre { class: "overflow-x-auto text-xs", "{e}" }
+                        pre { class: "min-w-0 w-full whitespace-pre-wrap break-words text-xs", "{e}" }
                     }
                 },
             }
@@ -104,21 +100,34 @@ pub fn OverviewScreen(store: Store) -> Element {
     }
 }
 
-const IMPORT_INPUT: &str = "import-file";
-
-/// The text of the file chosen in the import input: `None` when the picker
-/// was dismissed, `Err` when the WebView could not read it.
+/// Opens Android's file picker and returns the chosen file's text: `None`
+/// when it was dismissed, `Err` when the WebView could not read the file.
+///
+/// The input is created on `document.body`, outside the Dioxus tree, on
+/// purpose: Dioxus' interpreter cancels the click of any file input inside it
+/// (it forwards it to a desktop dialog), so the WebView's file chooser would
+/// never open. The reply is `[]` (dismissed), `["ok", text]` or `["err"]`.
 async fn pick_text() -> Result<Option<String>, ()> {
-    let mut eval = document::eval(&format!(
-        "const input = document.getElementById('{IMPORT_INPUT}');
-         const file = input.files[0];
-         if (!file) {{ dioxus.send(null); }}
-         else {{
-           try {{ dioxus.send(await file.text()); }} catch (e) {{ dioxus.send(null); }}
-         }}
-         input.value = '';"
-    ));
-    eval.recv::<Option<String>>().await.map_err(|_| ())
+    let mut eval = document::eval(
+        "const input = document.createElement('input');
+         input.type = 'file';
+         input.style.display = 'none';
+         document.body.appendChild(input);
+         const done = (reply) => { input.remove(); dioxus.send(reply); };
+         input.addEventListener('cancel', () => done([]));
+         input.addEventListener('change', async () => {
+           const file = input.files[0];
+           if (!file) { done([]); return; }
+           try { done(['ok', await file.text()]); } catch (e) { done(['err']); }
+         });
+         input.click();",
+    );
+    let reply = eval.recv::<Vec<String>>().await.map_err(|_| ())?;
+    match reply.as_slice() {
+        [] => Ok(None),
+        [ok, text] if ok == "ok" => Ok(Some(text.clone())),
+        _ => Err(()),
+    }
 }
 
 /// What the last successful share sent.
