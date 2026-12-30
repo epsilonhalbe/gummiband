@@ -114,6 +114,15 @@ Overview > Licenses, below the version (`app/src/licenses.rs`). When `libsqlite3
 `openssl-src` moves to another SQLCipher or OpenSSL version, copy the new texts from the cargo
 registry and rename the files.
 
+Every other crate in the Android build is covered by `app/licenses/third-party.txt`, generated from
+`Cargo.lock` by cargo-about (`about.toml` for the accepted licenses, `about.hbs` for the layout) and
+shown under Overview > Licenses > Open-source crates. After a dependency change run
+`mise run licenses:generate`; `mise run check` (and `mise run licenses:check`) fails when the file's
+recorded `Cargo.lock` hash is stale. `cargo deny check licenses` (`deny.toml`) fails on a license that
+is not GPL-3.0-compatible; keep its `allow` list and `accepted` in `about.toml` in step. Both look at
+the Android targets with the `android` feature, without dev-dependencies. `sqlcipher-src` has a
+per-crate exception for `blessing` (SQLite) and `WTFPL` (libtomcrypt), both GPL-compatible.
+
 ## Languages
 
 The UI is English, German and Brazilian Portuguese and follows the device language (`de-*` German,

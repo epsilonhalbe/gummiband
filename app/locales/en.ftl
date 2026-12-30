@@ -175,7 +175,8 @@ import-unreadable = The file could not be read. Nothing was changed.
 licenses-link = Licenses
 licenses-own = Gummiband is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version. It comes with no warranty. The source code is at { $url }.
 licenses-intro = Gummiband contains this third-party software. Below are the upstream license texts.
-licenses-other = Gummiband also contains open-source Rust crates, among them Dioxus, sqlx, Fluent, tokio and chrono, under permissive licenses (mostly MIT or Apache-2.0). The full list is in Cargo.lock in the source repository.
+licenses-other = Gummiband also contains open-source Rust crates under permissive licenses. Below, each license text is listed once, followed by the crates it applies to.
+licenses-crates = Open-source crates
 
 ## Refusals from core. The English matches core's Display.
 

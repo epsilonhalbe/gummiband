@@ -9,8 +9,13 @@
 //! app, and both licenses ask for their text to ship with the binary. The
 //! texts in `app/licenses/` are verbatim copies from the exact sources we
 //! build: `sqlcipher-src` 420.0.0 (SQLCipher 4.20.0) and `openssl-src`
-//! 300.6.1 (OpenSSL 3.6.3). Update them when those versions change. The
-//! texts stay in English; only the labels around them are translated.
+//! 300.6.1 (OpenSSL 3.6.3). Update them when those versions change.
+//!
+//! Every other crate compiled into the Android build is in
+//! `app/licenses/third-party.txt`, generated from `Cargo.lock` by
+//! `mise run licenses:generate` (#85); `mise run check` fails when it is
+//! stale. The texts stay in English; only the labels around them are
+//! translated.
 
 use dioxus::prelude::*;
 
@@ -36,10 +41,17 @@ pub const NOTICES: [(&str, &str, &str); 2] = [
     ),
 ];
 
+/// The license texts of every other crate in the Android build, each text
+/// once, followed by the crates it applies to. Starts with the hash of the
+/// `Cargo.lock` it was made from.
+pub const THIRD_PARTY: &str = include_str!("../licenses/third-party.txt");
+
 /// A "Licenses" link that unfolds the notices in place.
 #[component]
 pub fn Licenses() -> Element {
     let lang = use_lang();
+    // The crates' notices are large: put them in the page only once opened.
+    let mut crates_open = use_signal(|| false);
     rsx! {
         details { id: "licenses", class: "mt-2 text-xs",
             summary { class: "cursor-pointer text-center opacity-60 underline", {t!(lang, "licenses-link")} }
@@ -61,6 +73,18 @@ pub fn Licenses() -> Element {
                     }
                 }
                 p { class: "opacity-70", {t!(lang, "licenses-other")} }
+                details { id: "licenses-crates",
+                    summary {
+                        class: "cursor-pointer font-semibold",
+                        onclick: move |_| crates_open.toggle(),
+                        {t!(lang, "licenses-crates")}
+                    }
+                    if crates_open() {
+                        pre { class: "mt-1 max-h-96 overflow-auto whitespace-pre-wrap rounded border bg-base-100 p-2 text-[0.65rem]",
+                            "{THIRD_PARTY}"
+                        }
+                    }
+                }
             }
         }
     }
@@ -77,6 +101,24 @@ mod tests {
         assert!(sqlcipher.contains("Redistributions in binary form must reproduce"));
         assert!(openssl.contains("Apache License"));
         assert!(openssl.contains("END OF TERMS AND CONDITIONS"));
+    }
+
+    #[test]
+    fn the_crate_notices_cover_the_android_build_and_name_their_lock_hash() {
+        assert!(THIRD_PARTY.starts_with("Cargo.lock sha256: "));
+        // Crates that only the Android build compiles in, and the license
+        // texts the permissive licenses ask us to ship.
+        for needle in [
+            "\n  wry ",
+            "\n  jni ",
+            "\n  sqlx ",
+            "MIT License",
+            "Apache License",
+        ] {
+            assert!(THIRD_PARTY.contains(needle), "missing {needle:?}");
+        }
+        // The template must not leave HTML escapes in the text.
+        assert!(!THIRD_PARTY.contains("&quot;"));
     }
 
     #[test]
