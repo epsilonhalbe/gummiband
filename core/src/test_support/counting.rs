@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use chrono::{Days, NaiveDate};
 
 use crate::{
-    ArchiveError, Cadence, CheckIn, Habit, HabitId, HabitUpdate, Habits, Level, NewHabit, Period,
-    Persistence, StatusChange, StorageError, VersionId,
+    ArchiveError, Cadence, CheckIn, Habit, HabitId, HabitUpdate, Habits, ImportError, Level,
+    NewHabit, Period, Persistence, StatusChange, StorageError, VersionId,
 };
 
 /// Wraps a store and counts every call to it.
@@ -60,6 +60,14 @@ impl<P: Persistence> Persistence for CountingPersistence<P> {
     async fn insert_habit(&self, habit: NewHabit) -> Result<Habit, StorageError> {
         self.count();
         self.inner.insert_habit(habit).await
+    }
+    async fn import(
+        &self,
+        habits: Vec<Habit>,
+        check_ins: Vec<CheckIn>,
+    ) -> Result<Result<(), ImportError>, StorageError> {
+        self.count();
+        self.inner.import(habits, check_ins).await
     }
     async fn habits(&self, cadence: Cadence) -> Result<Vec<Habit>, StorageError> {
         self.count();

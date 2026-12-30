@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gummiband_core::{
-    ArchiveError, Cadence, CheckIn, Direction, Habit, HabitId, HabitUpdate, Level, LogValueChange,
-    NewHabit, Period, Persistence, Status, StatusChange, StorageError, Target, Tracker, Version,
-    VersionId,
+    ArchiveError, Cadence, CheckIn, Direction, Habit, HabitId, HabitUpdate, ImportError, Level,
+    LogValueChange, NewHabit, Period, Persistence, Status, StatusChange, StorageError, Target,
+    Tracker, Version, VersionId,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteRow};
 use sqlx::{ConnectOptions, Row, SqlitePool};
@@ -392,6 +392,86 @@ impl Persistence for SqlitePersistence {
         })
     }
 
+    async fn import(
+        &self,
+        habits: Vec<Habit>,
+        check_ins: Vec<CheckIn>,
+    ) -> Result<Result<(), ImportError>, StorageError> {
+        // One transaction: a failure anywhere leaves the database as it was.
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM habit")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(storage)?;
+        if existing > 0 {
+            return Ok(Err(ImportError::NotEmpty));
+        }
+        for habit in &habits {
+            let row = sqlx::query(
+                "INSERT INTO habit (uuid, title, why, what, if_not, cadence, created_period, \
+                     tracker_name, tracker_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(habit.id.0.to_string())
+            .bind(&habit.title)
+            .bind(&habit.why)
+            .bind(&habit.what)
+            .bind(&habit.if_not)
+            .bind(habit.cadence.as_str())
+            .bind(habit.created.key())
+            .bind(habit.tracker.as_ref().map(|t| &t.name))
+            .bind(habit.tracker.as_ref().map(|t| &t.unit))
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?
+            .last_insert_rowid();
+            // In the order given, so the log-value version stays first by row id.
+            for v in &habit.versions {
+                sqlx::query(
+                    "INSERT INTO version (uuid, habit_id, level, text, archived, log_value) \
+                     VALUES (?, ?, ?, ?, ?, ?)",
+                )
+                .bind(v.id.0.to_string())
+                .bind(row)
+                .bind(v.level.as_str())
+                .bind(&v.text)
+                .bind(v.archived)
+                .bind(v.log_value)
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?;
+            }
+            write_targets(&mut tx, row, &habit.targets).await?;
+            for change in &habit.history {
+                sqlx::query(
+                    "INSERT INTO status_change (habit_id, status, from_period) VALUES (?, ?, ?)",
+                )
+                .bind(row)
+                .bind(change.status.as_str())
+                .bind(change.from.key())
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?;
+            }
+        }
+        for c in &check_ins {
+            sqlx::query(
+                "INSERT INTO check_in (habit_id, period, level, version_id, value) \
+                 VALUES ((SELECT id FROM habit WHERE uuid = ?), ?, ?, \
+                         (SELECT id FROM version WHERE uuid = ?), ?)",
+            )
+            .bind(c.habit.0.to_string())
+            .bind(c.period.key())
+            .bind(c.level.as_str())
+            .bind(c.version.0.to_string())
+            .bind(c.value)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        }
+        tx.commit().await.map_err(storage)?;
+        Ok(Ok(()))
+    }
+
     async fn habits(&self, cadence: Cadence) -> Result<Vec<Habit>, StorageError> {
         self.load(Some(cadence), None).await
     }
@@ -641,6 +721,77 @@ mod tests {
             60,
         )
         .await;
+    }
+
+    /// #95 and the coding standards: hostile text in every imported field is
+    /// stored as plain data, and nothing else changes.
+    #[tokio::test]
+    async fn imported_text_cannot_inject_sql() {
+        let dir = std::env::temp_dir().join(format!("gb-inject-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let key = DbKey::from_bytes(crate::db_key::HOST_KEY);
+        let pool = open(&dir.join("inject.db"), &key).await.unwrap();
+        let store = SqlitePersistence::new(pool.clone());
+        let habits = Habits::new(SqlitePersistence::new(pool.clone()));
+
+        let hostile = [
+            "'; DROP TABLE habit; --",
+            "x'); DROP TABLE version; --",
+            "\" OR 1=1; DELETE FROM check_in; --",
+            "Robert'); DROP TABLE status_change;--",
+            "'; DROP TABLE target; --",
+            "%' OR '1'='1",
+            "'; DROP TABLE habit; --",
+        ];
+        let [title, why, what, if_not, tracker, unit, text] = hostile;
+        let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+        let version = |n: u8, level: &str, extra: &str| {
+            format!(
+                r#"{{"id": "00000000-0000-4000-8000-0000000000{n}", "level": "{level}", "text": {}{extra}}}"#,
+                q(text)
+            )
+        };
+        let doc = format!(
+            r#"{{"schemaVersion": 1, "habits": [{{
+                "id": "00000000-0000-4000-8000-000000000001",
+                "title": {}, "why": {}, "what": {}, "ifNot": {}, "cadence": "daily",
+                "tracker": {{"name": {}, "unit": {}, "targets": []}},
+                "versions": [{}, {}, {}, {}],
+                "statusHistory": [{{"status": "active", "from": "2026-11-21"}}],
+                "tracked": []}}]}}"#,
+            q(title),
+            q(why),
+            q(what),
+            q(if_not),
+            q(tracker),
+            q(unit),
+            version(11, "mini", r#", "logValue": true"#),
+            version(12, "mini", ""),
+            version(13, "plus", ""),
+            version(14, "elite", ""),
+        );
+        assert_eq!(habits.import(&doc).await, Ok(1));
+
+        let stored = store.all_habits().await.unwrap();
+        assert_eq!(stored.len(), 1);
+        let h = &stored[0];
+        assert_eq!(
+            (&*h.title, &*h.why, &*h.what, &*h.if_not),
+            (title, why, what, if_not)
+        );
+        let t = h.tracker.as_ref().unwrap();
+        assert_eq!((&*t.name, &*t.unit), (tracker, unit));
+        assert_eq!(h.versions.len(), 4);
+        assert!(h.versions.iter().all(|v| v.text == text));
+        let tables: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table'")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        for table in ["habit", "version", "check_in", "status_change", "target"] {
+            assert!(tables.iter().any(|t| t == table), "table {table} is gone");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The uuid is the stable identity: required, and never shared by two rows.

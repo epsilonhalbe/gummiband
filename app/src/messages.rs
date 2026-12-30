@@ -131,8 +131,23 @@ pub fn error_text(lang: Lang, e: &Error) -> String {
             .map(|e| form_error(lang, e))
             .collect::<Vec<_>>()
             .join(" "),
+        Error::Import(list) => import_error(lang, list),
         Error::Invalid(_) => t!(lang, "error-not-saved"),
         Error::Storage(e) => t!(lang, "error-database", detail = e.to_string()),
+    }
+}
+
+/// A refused import: the general case lists every problem (English, with the
+/// JSON path, so the file can be fixed or handed back to the assistant that
+/// wrote it) after a translated lead-in.
+fn import_error(lang: Lang, list: &[gummiband_core::ImportError]) -> String {
+    match list {
+        [gummiband_core::ImportError::NotEmpty] => t!(lang, "import-not-empty"),
+        _ => t!(
+            lang,
+            "import-refused",
+            detail = gummiband_core::import_report(list)
+        ),
     }
 }
 

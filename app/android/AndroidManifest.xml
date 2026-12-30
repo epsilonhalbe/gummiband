@@ -2,6 +2,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Import JSON (#95) opens the system file picker from the WebView's file
+         chooser (ACTION_GET_CONTENT). Since Android 11 an app only sees
+         the apps it declares, and without this the picker (DocumentsUI) is
+         not found and the chooser silently does nothing. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
+
     <!-- Display name "Gummiband" (#57), set here as a literal label so it does not
          depend on dx deriving @string/app_name from the crate name.
          allowBackup="false": the JSON export is the backup (PRD section 9).

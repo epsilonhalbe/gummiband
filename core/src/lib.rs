@@ -8,6 +8,7 @@ mod form;
 mod habit;
 mod habits;
 mod history;
+mod import;
 mod period;
 mod persistence;
 mod readout;
@@ -30,6 +31,7 @@ pub use habits::{
     TrackerError,
 };
 pub use history::{HabitHistory, HistoryPoint};
+pub use import::{Import, ImportError, parse_export, report as import_report};
 pub use period::{Cadence, Period, WINDOW_FUTURE, WINDOW_PAST};
 pub use persistence::{Persistence, StorageError};
 pub use readout::{Readout, ReadoutTarget, ReadoutValue, ReadoutVersion, readout};

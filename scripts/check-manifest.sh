@@ -49,6 +49,22 @@ my %OVERRIDES = (
     },
 );
 
+# Elements we add that dx's template has none of: path => canonical lines
+# (as `canon` writes them), emitted just before the first element of that
+# path on dx's side so the document order still matches. Keep in step with
+# app/android/AndroidManifest.xml.
+my %ADDITIONS = (
+    # The WebView file chooser behind Import JSON (#95) must see the picker.
+    'manifest/application' => [
+        'manifest/queries',
+        'manifest/queries/intent',
+        'manifest/queries/intent/action',
+        'manifest/queries/intent/action @android:name="android.intent.action.GET_CONTENT"',
+        'manifest/queries/intent/data',
+        'manifest/queries/intent/data @android:mimeType="*/*"',
+    ],
+);
+
 # Values for the template variables, matching our Dioxus.toml: no extra
 # permissions, features, raw manifest, URL schemes, app links or foreground
 # service; the native library is `main`.
@@ -94,6 +110,7 @@ sub canon {
     $xml =~ s/<!--.*?-->//sg;
     $xml =~ s/<\?.*?\?>//sg;
     my (@stack, @out);
+    my %additions = %ADDITIONS;
     while ($xml =~ m{<(/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*"[^"]*")*)\s*(/?)>}g) {
         my ($close, $name, $attrs, $selfclose) = ($1, $2, $3, $4);
         if ($close) {
@@ -108,6 +125,7 @@ sub canon {
         if ($overrides && $overrides->{$path}) {
             %a = (%a, %{ $overrides->{$path} });
         }
+        push @out, @{ delete $additions{$path} } if $overrides && $additions{$path};
         push @out, $path;
         push @out, "$path \@$_=\"$a{$_}\"" for sort keys %a;
         pop @stack if $selfclose;

@@ -21,7 +21,7 @@ This PRD consolidates the decisions made on the wayfinder map [gummiband v1: bui
 
 ### Non-goals (out of scope for this effort)
 - Reminders and notifications.
-- Import or restore from JSON (export only).
+- Merging an import into existing data (import fills an empty app only, section 5).
 - Sync, multi-device or cloud.
 - A home-screen widget.
 - Zoom or pan on charts, and automated UI tests.
@@ -224,11 +224,21 @@ A single JSON document handed to the Android share sheet as plain text. It inclu
 }
 ```
 
+### Import (#95)
+
+**Overview > Import JSON** restores an export (`schemaVersion: 1`) into an **empty** app; with habits already there it refuses and changes nothing (merging is out of scope for v1). The file is chosen through the WebView's own file chooser (a file input; no JNI), and its text goes to `Habits::import`.
+
+- **All or nothing.** `gummiband_core::parse_export` (pure, the counterpart of `export_json`) parses and validates; the adapter writes everything in one transaction (`Persistence::import`), keeping the ids from the file. The round trip export → import → export gives the same document; this is a contract test on both adapters and on `core/golden/weigh_in.json`.
+- **What comes back:** habits (achieved and abandoned too), versions (archived ones, the `logValue` marker), target ladders, the status history and every `tracked` entry that has a `level`. `level: null` entries are derived misses and are not stored. The export leaves out a check-in stored for the period a habit was ended in (a gap, so it never counts), which is why a restore shows the same cards, streaks, overview and charts.
+- **Refusals list every problem**, not just the first, one per line, each with its JSON path, what was found and what was expected (`habits[0].tracked[3].level: level is plus but the version is a mini version`). The lead-in is translated; the lines are English technical text, so they can be pasted back to an assistant that wrote the file. At most 20 lines are shown. The checks: valid JSON, `schemaVersion` 1, types and allowed words, UUID ids that are not repeated, periods in the habit's cadence spelled canonically, targets ascending with one step per `from`, a status history that starts active and goes strictly forward, texts (title, tracker name and unit, version text) that are not blank, target steps and tracked periods not before the habit's first period, tracked periods not repeated and not inside an achieved or abandoned stretch, a tracked `version` that is one of the habit's versions and has the entry's `level`, a `value` only on the log-value version of a habit with a tracker (and always there), a log-value version (mini, not archived) exactly when there is a tracker, and an active version at every level. Periods in the future are not checked (the parser has no clock). The emptiness check runs inside the write transaction.
+- **Writing a file by hand or with an assistant.** `exportedAt` and `appVersion` are ignored; `why`, `what`, `ifNot`, `archived` and `tracked` may be left out (empty, `false`, none). Required: `schemaVersion`, per habit `id` (a UUID you make up), `title`, `cadence`, `versions` (each with `id`, `level`, `text`), and `statusHistory` (first entry `active`, `from` = the habit's first period). A tracker needs `name`, `unit` and a version with `"logValue": true` at level mini.
+- **Size:** files over 5 MB are refused before parsing.
+
 ## 6. Architecture
 
 ### Workspace
 A Cargo workspace with two crates:
-- **`gummiband-core`** (folder `core/`, imported as `gummiband_core`): pure domain with no IO and no Dioxus. Periods, streaks, check-in and habit rules, target ladders, the export JSON, and the chart-point and gap-splitting logic. Uses `chrono` for dates. (The crate is not named `core`, which would shadow Rust's own.)
+- **`gummiband-core`** (folder `core/`, imported as `gummiband_core`): pure domain with no IO and no Dioxus. Periods, streaks, check-in and habit rules, target ladders, the export JSON and its import (parsing and validation), and the chart-point and gap-splitting logic. Uses `chrono` for dates. (The crate is not named `core`, which would shadow Rust's own.)
 - **`gummiband`** (folder `app/`): the Dioxus UI, the sqlx adapter, and the Android glue (`db_path()`, the Keystore-wrapped database key and the JNI-based `Exporter`).
 
 ### Persistence seam
@@ -250,7 +260,7 @@ Refusals are enums (`CheckInError`, `ArchiveError`, `TrackerError`, `TargetError
 - **Key:** 32 random bytes (`getrandom`), created on first start and used as a raw SQLCipher key (`PRAGMA key = "x'…'"`, no PBKDF2). It is stored only wrapped: AES-256-GCM under a non-exportable `AndroidKeyStore` key (alias `gummiband-db-wrap`, encrypt/decrypt, GCM, no padding, no user authentication), in `gummiband-enc.key` next to the database (`MAGIC | 12-byte nonce | ciphertext+tag`). JNI in `app/src/db_key/android.rs`, the file format and flow in `app/src/db_key.rs`.
 - **Every connection is keyed:** `db::open` sets the `key` pragma, which sqlx sends first on each new pool connection, before migrations or any query. sqlx's statement logging is off, because it would log that pragma at debug level. `DbKey`'s `Debug` hides the bytes and it is zeroed on drop.
 - **No silent new key:** if the database exists but its key file does not, or the Keystore key is gone, the app shows a database error instead of starting a new database over the old one.
-- **Recovery:** losing the Keystore key (uninstall, factory reset, rarely an OS update) makes the database unreadable for good. The JSON export is the recovery path; there is no import yet (section 1, non-goals).
+- **Recovery:** losing the Keystore key (uninstall, factory reset, rarely an OS update) makes the database unreadable for good. The JSON export is the recovery path, restored with Import JSON (section 5).
 - **No migration, fresh start (owner decision):** the encrypted build starts with an empty database under a new file name; SQLCipher cannot open v1.0.0's plain `gummiband.db` with a key anyway. That old file is never read, migrated or deleted; it stays on disk unencrypted until the app is uninstalled.
 - **License notices:** the verbatim SQLCipher 4.20.0 (BSD 3-Clause) and OpenSSL 3.6.3 (Apache-2.0) texts are in `app/licenses/` and show under Overview > Licenses, below the version (`app/src/licenses.rs`; label translated, texts in English), with a line on the permissively licensed Rust crates.
 - **Host and tests:** a fixed test key (`db_key::HOST_KEY`); the same SQLCipher build runs the contract suite, the export round-trip and file tests that check the file holds no plaintext and needs the key.

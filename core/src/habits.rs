@@ -7,9 +7,9 @@ use crate::streak::streak;
 use crate::target::latest_removable;
 use crate::{
     Cadence, Direction, FormError, FormField, FormRule, Habit, HabitDraft, HabitEdit, HabitId,
-    HabitUpdate, Level, LogValueChange, NewHabit, Period, PeriodState, Persistence, Status,
-    StatusChange, StorageError, Streak, Target, TargetChange, TargetDraft, Tracker, VersionId,
-    WINDOW_FUTURE, WINDOW_PAST, log_value_text,
+    HabitUpdate, ImportError, Level, LogValueChange, NewHabit, Period, PeriodState, Persistence,
+    Status, StatusChange, StorageError, Streak, Target, TargetChange, TargetDraft, Tracker,
+    VersionId, WINDOW_FUTURE, WINDOW_PAST, log_value_text,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +26,7 @@ pub enum Error {
     Tracker(TrackerError),
     /// A target removal was refused; see [`TargetError`].
     Target(TargetError),
+    Import(Vec<ImportError>),
     Storage(StorageError),
 }
 
@@ -197,6 +198,7 @@ impl std::fmt::Display for Error {
             Error::Archive(e) => e.fmt(f),
             Error::Tracker(e) => e.fmt(f),
             Error::Target(e) => e.fmt(f),
+            Error::Import(errors) => f.write_str(&crate::import::report(errors)),
             Error::Validation(errors) => {
                 let messages: Vec<String> = errors.iter().map(FormError::to_string).collect();
                 f.write_str(&messages.join(" "))
@@ -599,6 +601,18 @@ impl<P: Persistence> Habits<P> {
             check_ins.extend(self.store.check_ins(cadence).await?);
         }
         Ok(crate::export_json(today, app_version, &habits, &check_ins))
+    }
+
+    /// Restore an export document (PRD section 5) into an empty database, all
+    /// or nothing; returns how many habits came back.
+    pub async fn import(&self, json: &str) -> Result<usize, Error> {
+        let import = crate::parse_export(json).map_err(Error::Import)?;
+        let count = import.habits.len();
+        self.store
+            .import(import.habits, import.check_ins)
+            .await?
+            .map_err(|e| Error::Import(vec![e]))?;
+        Ok(count)
     }
 
     /// Every active habit (oldest first) with its done and missed periods from

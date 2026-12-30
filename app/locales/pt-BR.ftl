@@ -163,6 +163,13 @@ export-shared = { $bytes } bytes de JSON compartilhados. Começa assim:
 export-too-large = A exportação é grande demais para compartilhar ({ $size } KB, limite de { $limit } KB).
 export-failed = A exportação falhou: { $detail }
 export-share-title = Exportação do Gummiband
+import-button = Importar JSON
+import-done = Hábitos restaurados: { $count }
+import-not-empty = A importação só funciona em um app vazio, por isso nada foi alterado. Use em uma instalação nova.
+import-refused = Não foi possível importar este arquivo, por isso nada foi alterado. Problemas:
+    { $detail }
+import-too-large = O arquivo é grande demais para importar ({ $size } KB, limite { $limit } KB). Nada foi alterado.
+import-unreadable = Não foi possível ler o arquivo. Nada foi alterado.
 
 ## Licenses, in the Overview footer. The license texts stay in English.
 

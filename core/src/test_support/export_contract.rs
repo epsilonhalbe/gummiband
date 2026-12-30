@@ -7,9 +7,11 @@ use std::future::Future;
 
 use chrono::NaiveDate;
 
+use uuid::Uuid;
+
 use crate::{
-    Cadence, Direction, Habit, HabitDraft, HabitEdit, Habits, Level, Period, Persistence, Status,
-    TargetChange, TargetDraft, Tracker, VersionEdit, VersionId,
+    Cadence, Direction, Error, Habit, HabitDraft, HabitEdit, Habits, ImportError, Level, Period,
+    Persistence, Status, TargetChange, TargetDraft, Tracker, VersionEdit, VersionId,
 };
 
 /// Run every export scenario against `fresh` stores.
@@ -30,6 +32,22 @@ where
     habits_of_all_cadences_come_in_creation_order(Habits::new(fresh().await)).await;
     text_is_escaped(Habits::new(fresh().await)).await;
     a_weigh_in_habit_exports_exactly_the_documented_schema(Habits::new(fresh().await)).await;
+    the_weigh_in_story_survives_export_import_export(
+        Habits::new(fresh().await),
+        Habits::new(fresh().await),
+    )
+    .await;
+    an_ended_habit_and_mixed_cadences_survive_export_import_export(
+        Habits::new(fresh().await),
+        Habits::new(fresh().await),
+    )
+    .await;
+    the_golden_document_survives_import_export(Habits::new(fresh().await)).await;
+    import_refuses_a_database_with_habits_and_a_bad_file_changes_nothing(
+        Habits::new(fresh().await),
+        Habits::new(fresh().await),
+    )
+    .await;
 }
 
 /// Whether `s` is a lower-case UUID of version 4 (8-4-4-4-12 hex digits).
@@ -359,5 +377,115 @@ async fn a_weigh_in_habit_exports_exactly_the_documented_schema<P: Persistence>(
     assert_eq!(
         anonymized(&json),
         include_str!("../../golden/weigh_in.json")
+    );
+}
+
+/// Export `from`, import that into `to`, export again: the same document
+/// (ids included, since an import keeps them). Returns it.
+async fn round_trip<P: Persistence, Q: Persistence>(
+    from: &Habits<P>,
+    to: &Habits<Q>,
+    today: NaiveDate,
+) -> String {
+    let before = from.export(today, "0.1.0").await.unwrap();
+    to.import(&before).await.unwrap();
+    let after = to.export(today, "0.1.0").await.unwrap();
+    assert_eq!(after, before);
+    after
+}
+
+async fn the_weigh_in_story_survives_export_import_export<P: Persistence, Q: Persistence>(
+    from: Habits<P>,
+    to: Habits<Q>,
+) {
+    let from = weigh_in_story(from).await;
+    round_trip(&from, &to, d(11, 21)).await;
+    // What the app shows follows: the streak and the window of the copy.
+    let habit = &to.ended(Cadence::Weekly).await.unwrap();
+    assert!(habit.is_empty());
+    let windows = to.window(Cadence::Weekly, d(11, 21)).await.unwrap();
+    let original = from.window(Cadence::Weekly, d(11, 21)).await.unwrap();
+    assert_eq!(windows, original);
+}
+
+async fn an_ended_habit_and_mixed_cadences_survive_export_import_export<
+    P: Persistence,
+    Q: Persistence,
+>(
+    from: Habits<P>,
+    to: Habits<Q>,
+) {
+    let read = from
+        .save_habit(plain("Read", Cadence::Daily), d(11, 10))
+        .await
+        .unwrap();
+    let mini = version(&read, Level::Mini);
+    from.check_in(
+        read.id,
+        Period::containing(Cadence::Daily, d(11, 11)),
+        Level::Mini,
+        mini,
+        d(11, 11),
+    )
+    .await
+    .unwrap();
+    from.set_status(read.id, Status::Achieved, d(11, 12))
+        .await
+        .unwrap();
+    for (title, cadence) in [("m", Cadence::Monthly), ("w", Cadence::Weekly)] {
+        from.save_habit(plain(title, cadence), d(11, 15))
+            .await
+            .unwrap();
+    }
+    round_trip(&from, &to, d(11, 20)).await;
+    assert_eq!(to.ended(Cadence::Daily).await.unwrap().len(), 1);
+}
+
+/// The golden file with its `<uuid N>` placeholders made real v4 uuids.
+fn golden_with_uuids() -> String {
+    let mut text = include_str!("../../golden/weigh_in.json").to_string();
+    for n in 1..=9u128 {
+        let id = Uuid::from_u128((n << 96) | (0x4000 << 64) | (0x8000 << 48) | n);
+        text = text.replace(&format!("<uuid {n}>"), &id.to_string());
+    }
+    text
+}
+
+async fn the_golden_document_survives_import_export<P: Persistence>(h: Habits<P>) {
+    let golden = golden_with_uuids();
+    assert_eq!(h.import(&golden).await.unwrap(), 1);
+    // The golden file is the export as of 2026-11-21, app version 0.1.0.
+    assert_eq!(h.export(d(11, 21), "0.1.0").await.unwrap(), golden);
+}
+
+async fn import_refuses_a_database_with_habits_and_a_bad_file_changes_nothing<
+    P: Persistence,
+    Q: Persistence,
+>(
+    h: Habits<P>,
+    other: Habits<Q>,
+) {
+    h.save_habit(plain("Read", Cadence::Daily), d(11, 20))
+        .await
+        .unwrap();
+    let before = h.export(d(11, 20), "0.1.0").await.unwrap();
+    let golden = golden_with_uuids();
+    assert_eq!(
+        h.import(&golden).await,
+        Err(Error::Import(vec![ImportError::NotEmpty]))
+    );
+    assert_eq!(h.export(d(11, 20), "0.1.0").await.unwrap(), before);
+    // A refused file leaves an empty database empty.
+    let bad = golden.replace("\"schemaVersion\": 1", "\"schemaVersion\": 2");
+    assert_eq!(
+        other.import(&bad).await,
+        Err(Error::Import(vec![ImportError::Schema { found: 2 }]))
+    );
+    assert!(
+        other
+            .export(d(11, 20), "0.1.0")
+            .await
+            .unwrap()
+            .contains("\"habits\": []")
     );
 }
