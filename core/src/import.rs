@@ -1166,7 +1166,7 @@ mod tests {
     }
 
     #[test]
-    fn every_listed_version_must_have_the_entrys_level() {
+    fn every_listed_version_must_have_the_entries_level() {
         let e = errors(&doc(&entry_of(
             "2026-W41",
             &format!(r#"["{MINI}", "{PLUS}"]"#),
