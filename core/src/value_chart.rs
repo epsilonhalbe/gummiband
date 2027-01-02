@@ -211,7 +211,7 @@ mod tests {
         HistoryPoint {
             period: Period::containing(Cadence::Daily, d(day)),
             state: PeriodState::Done(Level::Plus),
-            version: None,
+            versions: Vec::new(),
             value,
             hit: None,
         }

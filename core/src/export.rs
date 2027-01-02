@@ -180,12 +180,24 @@ fn tracked(habit: &Habit, today: NaiveDate, done: &Done) -> Vec<Json> {
         .into_iter()
         .map(|point| {
             let mut entry = vec![("period", Json::str(point.period.key()))];
-            match (point.state, point.version) {
-                (PeriodState::Done(level), Some(version)) => {
+            match point.state {
+                PeriodState::Done(level) => {
                     entry.push(("level", Json::str(level.as_str())));
-                    // An id that no longer resolves is left out.
-                    if let Some(v) = habit.versions.iter().find(|v| v.id == version) {
-                        entry.push(("version", Json::str(v.id.0.to_string())));
+                    // An id that no longer resolves is left out. One version is
+                    // written as `version`, as before (#97); several as the list
+                    // `versions`, so files from earlier versions stay valid.
+                    let ids: Vec<String> = point
+                        .versions
+                        .iter()
+                        .filter_map(|id| habit.versions.iter().find(|v| v.id == *id))
+                        .map(|v| v.id.0.to_string())
+                        .collect();
+                    match ids.as_slice() {
+                        [] => {}
+                        [one] => entry.push(("version", Json::str(one))),
+                        _ => {
+                            entry.push(("versions", Json::Arr(ids.iter().map(Json::str).collect())))
+                        }
                     }
                     if let Some(v) = point.value {
                         entry.push(("value", Json::Num(v)));
@@ -236,7 +248,7 @@ mod tests {
             habit: HabitId(Uuid::from_u128(1)),
             period: habit.created,
             level: Level::Mini,
-            version: VersionId(Uuid::from_u128(7)),
+            versions: vec![VersionId(Uuid::from_u128(7))],
             value: None,
         };
         let json = export_json(d(11, 20), "0.1.0", &[habit], &[stale]);

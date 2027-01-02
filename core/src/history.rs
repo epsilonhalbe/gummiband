@@ -6,12 +6,13 @@ use chrono::NaiveDate;
 use crate::{CheckIn, Habit, Period, PeriodState, Streak, VersionId, streak};
 
 /// One finished period of a habit, or the current one once it is done.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HistoryPoint {
     pub period: Period,
     /// Always `Done(_)` or `Missed`; gaps, pending and future periods are not points.
     pub state: PeriodState,
-    pub version: Option<VersionId>,
+    /// The versions the check-in used; empty when missed.
+    pub versions: Vec<VersionId>,
     pub value: Option<f64>,
     /// Whether `value` hit the target in effect then; `None` without either.
     pub hit: Option<bool>,
@@ -36,12 +37,11 @@ pub(crate) fn points<'a>(
     let mut period = habit.created;
     while period <= current {
         let found = check_in(period);
-        // The version decides the level, so the two never disagree.
+        // The versions decide the level, so the two never disagree.
         let level = found.map(|c| {
-            habit
-                .versions
+            c.versions
                 .iter()
-                .find(|v| v.id == c.version)
+                .find_map(|id| habit.versions.iter().find(|v| v.id == *id))
                 .map_or(c.level, |v| v.level)
         });
         let state = habit.state_with(period, current, level);
@@ -50,7 +50,7 @@ pub(crate) fn points<'a>(
             out.push(HistoryPoint {
                 period,
                 state,
-                version: done.map(|c| c.version),
+                versions: done.map(|c| c.versions.clone()).unwrap_or_default(),
                 value: done.and_then(|c| c.value),
                 hit: done
                     .and_then(|c| c.value)
@@ -178,6 +178,6 @@ mod tests {
                 broken: false
             }
         );
-        assert_eq!(all[0].points[2].version, Some(mini));
+        assert_eq!(all[0].points[2].versions, vec![mini]);
     }
 }

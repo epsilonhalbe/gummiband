@@ -3,8 +3,9 @@
 //!
 //! Layout, top to bottom: the Mini, Plus and Elite chips with a narrow ✕
 //! that clears the check-in; the picked level's versions as one list, one row
-//! each; the target; Done. The value stepper lives inside the log-value
-//! version's row, so a value is only ever recorded with that version.
+//! each, any number of them ticked (#97); the target; Done. The value stepper
+//! lives inside the log-value version's row, so a value is only ever recorded
+//! with that version.
 
 use dioxus::prelude::*;
 use gummiband_core::{Cell, CheckInError, Habit, Level, PeriodState, Version, VersionId};
@@ -56,6 +57,49 @@ fn step(value: Option<f64>, by: f64) -> Option<f64> {
 /// log-value version restores it.
 fn carried_value(log_value: bool, value: Option<f64>) -> Option<f64> {
     if log_value { value } else { None }
+}
+
+/// What tapping a version row does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Toggle {
+    /// Nothing changes: the only ticked row stays ticked (the ✕ clears).
+    Keep,
+    /// Tick or untick without saving: the log-value version waits for a value.
+    Wait,
+    /// Save these versions.
+    Save(Vec<VersionId>),
+}
+
+/// The ticked versions after tapping `tapped`, and what to do about it.
+/// `chosen` is the current selection, a waiting log-value version included.
+/// Without a `value` the log-value version cannot be saved, so it is left
+/// out of what is saved.
+fn toggle(
+    chosen: &[VersionId],
+    tapped: VersionId,
+    log: Option<VersionId>,
+    value: Option<f64>,
+) -> (Vec<VersionId>, Toggle) {
+    let mut next: Vec<VersionId> = chosen.to_vec();
+    if let Some(at) = next.iter().position(|v| *v == tapped) {
+        if next.len() == 1 {
+            return (next, Toggle::Keep);
+        }
+        next.remove(at);
+    } else {
+        next.push(tapped);
+    }
+    let savable: Vec<VersionId> = next
+        .iter()
+        .copied()
+        .filter(|v| Some(*v) != log || value.is_some())
+        .collect();
+    let action = if savable.is_empty() {
+        Toggle::Wait
+    } else {
+        Toggle::Save(savable)
+    };
+    (next, action)
 }
 
 /// What tapping a level chip does.
@@ -170,7 +214,11 @@ pub fn CheckInPanel(
     // The level and version of the stored check-in, kept here rather than
     // read from the cell: a tap saves at once, and the next tap must already
     // see it (the chips toggle on it) before the card has read it back.
-    let saved = use_signal(|| done_level.zip(cell.version));
+    let saved = use_signal(|| {
+        done_level
+            .filter(|_| !cell.versions.is_empty())
+            .map(|l| (l, cell.versions.clone()))
+    });
     // The level whose versions show: the one just tapped, else the saved one.
     let mut shown = use_signal(|| done_level);
     let level = shown().or(saved().map(|(l, _)| l));
@@ -178,9 +226,9 @@ pub fn CheckInPanel(
     // The working value: taps update it at once, so quick taps on - and +
     // build on each other instead of on the last saved prop.
     let working = use_signal(|| cell.value);
-    // The chosen version, ahead of the saved one: a picked log-value version
-    // waits here for its value.
-    let mut chosen = use_signal(|| cell.version);
+    // The ticked versions, ahead of the saved ones: a ticked log-value
+    // version waits here for its value.
+    let mut chosen = use_signal(|| cell.versions.clone());
     let nonce = use_signal(|| 0u32);
     // Saves still writing; Done waits for them, so the card reads them back.
     let pending = use_signal(|| 0u32);
@@ -199,13 +247,13 @@ pub fn CheckInPanel(
         let store = store.clone();
         let habit_id = habit.id;
         let period = cell.period;
-        move |level: Level, version, value: Option<f64>| {
+        move |level: Level, versions: Vec<VersionId>, value: Option<f64>| {
             // Signals are Copy: local copies keep this closure `Fn`.
             let (mut error, mut nonce, mut working) = (error, nonce, working);
-            let (mut chosen, mut shown, mut saved) = (chosen, shown, saved);
+            let (mut shown, mut saved) = (shown, saved);
             let (mut pending, closing, mut draft) = (pending, closing, draft);
             draft.set(None);
-            let log_value = is_log(version);
+            let log_value = versions.iter().any(|v| is_log(*v));
             // The log-value version is the value: it cannot go without one.
             if log_value && value.is_none() {
                 error.set(Some(t!(
@@ -219,9 +267,8 @@ pub fn CheckInPanel(
             if log_value {
                 working.set(value);
             }
-            chosen.set(Some(version));
             shown.set(Some(level));
-            saved.set(Some((level, version)));
+            saved.set(Some((level, versions.clone())));
             let stored = carried_value(log_value, value);
             let habits = store.0.clone();
             // The write runs outside this panel (#88): Done or a screen switch
@@ -230,7 +277,7 @@ pub fn CheckInPanel(
             let (tx, rx) = futures_channel::oneshot::channel();
             dioxus::core::spawn_forever(async move {
                 let result = habits
-                    .check_in_valued(habit_id, period, level, version, stored, today())
+                    .check_in_versions(habit_id, period, level, &versions, stored, today())
                     .await;
                 let _ = tx.send(result);
             });
@@ -256,11 +303,13 @@ pub fn CheckInPanel(
     // The value field's text, committed: on change (blur, Enter) or on Done.
     let commit = {
         let save = save.clone();
-        move |level: Level, version: VersionId, text: String| {
+        move |level: Level, text: String| {
             let (mut error, mut nonce, mut draft) = (error, nonce, draft);
+            // The value belongs to the log-value version: everything ticked is saved with it.
+            let versions = chosen();
             match parse_value(&text) {
-                ValueInput::Number(n) => save(level, version, Some(n)),
-                ValueInput::Clear => save(level, version, None),
+                ValueInput::Number(n) => save(level, versions, Some(n)),
+                ValueInput::Clear => save(level, versions, None),
                 ValueInput::Invalid => {
                     draft.set(None);
                     error.set(Some(t!(
@@ -286,7 +335,7 @@ pub fn CheckInPanel(
             shown.set(None);
             saved.set(None);
             working.set(None);
-            chosen.set(None);
+            chosen.set(Vec::new());
             error.set(None);
             if !had_check_in {
                 // Only a level was open; nothing is stored to clear.
@@ -312,7 +361,7 @@ pub fn CheckInPanel(
             habit
                 .versions
                 .iter()
-                .filter(|v| v.level == l && (!v.archived || cell.version == Some(v.id)))
+                .filter(|v| v.level == l && (!v.archived || cell.versions.contains(&v.id)))
                 .cloned()
                 .collect()
         })
@@ -336,16 +385,19 @@ pub fn CheckInPanel(
                                 LevelTap::Clear => clear(),
                                 LevelTap::Close => {
                                     shown.set(None);
-                                    chosen.set(saved().map(|(_, v)| v));
+                                    chosen.set(saved().map_or_else(Vec::new, |(_, v)| v));
                                     error.set(None);
                                 }
                                 LevelTap::Open => {
                                     shown.set(Some(l));
                                     error.set(None);
                                     match pick(&habit, l, value) {
-                                        Pick::Save(v) => save(l, v, value),
-                                        Pick::AwaitValue(v) => chosen.set(Some(v)),
-                                        Pick::Nothing => chosen.set(None),
+                                        Pick::Save(v) => {
+                                            chosen.set(vec![v]);
+                                            save(l, vec![v], value)
+                                        }
+                                        Pick::AwaitValue(v) => chosen.set(vec![v]),
+                                        Pick::Nothing => chosen.set(Vec::new()),
                                     }
                                 }
                             }
@@ -379,22 +431,28 @@ pub fn CheckInPanel(
                     for v in rows {
                         div {
                             key: "{v.id.0}",
-                            class: if chosen() == Some(v.id) { "bg-cerulean-50 font-semibold text-cerulean-700" } else { "bg-base-100" },
+                            class: if chosen().contains(&v.id) { "bg-cerulean-50 font-semibold text-cerulean-700" } else { "bg-base-100" },
                             button {
                                 id: "version-{v.id.0}",
                                 class: "flex w-full items-center gap-2.5 px-3 py-3 text-left disabled:opacity-50",
                                 disabled: v.archived,
-                                aria_pressed: chosen() == Some(v.id),
+                                aria_pressed: chosen().contains(&v.id),
                                 onclick: {
                                     let save = save.clone();
-                                    let (id, level, log_value) = (v.id, v.level, v.log_value);
+                                    let (id, level) = (v.id, v.level);
                                     move |_| {
-                                        if log_value && value.is_none() {
-                                            // Picked, not saved: the value field in this row is the check-in.
-                                            chosen.set(Some(id));
-                                            error.set(None);
-                                        } else {
-                                            save(level, id, value)
+                                        let (next, action) = toggle(&chosen(), id, log_id, value);
+                                        match action {
+                                            Toggle::Keep => {}
+                                            Toggle::Wait => {
+                                                // Ticked, not saved: the value field in the log-value row is the check-in.
+                                                chosen.set(next);
+                                                error.set(None);
+                                            }
+                                            Toggle::Save(versions) => {
+                                                chosen.set(next);
+                                                save(level, versions, value)
+                                            }
                                         }
                                     }
                                 },
@@ -405,12 +463,12 @@ pub fn CheckInPanel(
                                     }
                                 }
                                 span { class: "flex w-[1.15em] shrink-0 text-cerulean-600",
-                                    if chosen() == Some(v.id) {
+                                    if chosen().contains(&v.id) {
                                         Icon { kind: IconKind::Check }
                                     }
                                 }
                             }
-                            if let (true, true, Some(tracker)) = (chosen() == Some(v.id), v.log_value, &habit.tracker) {
+                            if let (true, true, Some(tracker)) = (chosen().contains(&v.id), v.log_value, &habit.tracker) {
                                 div { class: "mx-3 mb-3 border-t border-cerulean-200 pt-2.5 font-normal text-base-content",
                                     div { class: "flex items-center gap-2", id: "value-stepper",
                                         button {
@@ -420,10 +478,10 @@ pub fn CheckInPanel(
                                             disabled: value.is_none(),
                                             onclick: {
                                                 let save = save.clone();
-                                                let (id, level) = (v.id, v.level);
+                                                let level = v.level;
                                                 move |_| {
                                                     if let Some(n) = step(value, -STEP) {
-                                                        save(level, id, Some(n))
+                                                        save(level, chosen(), Some(n))
                                                     }
                                                 }
                                             },
@@ -443,8 +501,8 @@ pub fn CheckInPanel(
                                             oninput: move |e: FormEvent| draft.set(Some(e.value())),
                                             onchange: {
                                                 let commit = commit.clone();
-                                                let (id, level) = (v.id, v.level);
-                                                move |e: FormEvent| commit(level, id, e.value())
+                                                let level = v.level;
+                                                move |e: FormEvent| commit(level, e.value())
                                             },
                                         }
                                         button {
@@ -454,10 +512,10 @@ pub fn CheckInPanel(
                                             disabled: value.is_none(),
                                             onclick: {
                                                 let save = save.clone();
-                                                let (id, level) = (v.id, v.level);
+                                                let level = v.level;
                                                 move |_| {
                                                     if let Some(n) = step(value, STEP) {
-                                                        save(level, id, Some(n))
+                                                        save(level, chosen(), Some(n))
                                                     }
                                                 }
                                             },
@@ -507,8 +565,8 @@ pub fn CheckInPanel(
                             move |_| {
                                 // A typed value the field has not committed yet; the
                                 // log-value version is always a mini (#71).
-                                if let (Some(text), Some(id)) = (draft(), chosen().filter(|id| is_log(*id))) {
-                                    commit(Level::Mini, id, text);
+                                if let (Some(text), true) = (draft(), chosen().iter().any(|id| is_log(*id))) {
+                                    commit(Level::Mini, text);
                                 }
                                 if pending() == 0 {
                                     on_close.call(());
@@ -599,6 +657,46 @@ mod tests {
         assert_eq!(pick(&h, Level::Mini, None), Pick::AwaitValue(id(1)));
         assert_eq!(pick(&h, Level::Plus, None), Pick::Save(id(2)));
         assert_eq!(pick(&h, Level::Elite, None), Pick::Nothing);
+    }
+
+    #[test]
+    fn tapping_an_unticked_row_ticks_it_and_saves_all_ticked() {
+        let (next, action) = toggle(&[id(2)], id(3), Some(id(1)), None);
+        assert_eq!(next, [id(2), id(3)]);
+        assert_eq!(action, Toggle::Save(vec![id(2), id(3)]));
+    }
+
+    #[test]
+    fn tapping_a_ticked_row_unticks_it() {
+        let (next, action) = toggle(&[id(2), id(3)], id(2), None, None);
+        assert_eq!(next, [id(3)]);
+        assert_eq!(action, Toggle::Save(vec![id(3)]));
+    }
+
+    #[test]
+    fn the_only_ticked_row_stays_ticked() {
+        let (next, action) = toggle(&[id(2)], id(2), None, None);
+        assert_eq!(next, [id(2)]);
+        assert_eq!(action, Toggle::Keep);
+    }
+
+    #[test]
+    fn the_log_value_version_waits_for_a_value_and_is_left_out_of_the_save() {
+        // Ticked next to an own mini: the own mini is saved, the log row waits.
+        let (next, action) = toggle(&[id(2)], id(1), Some(id(1)), None);
+        assert_eq!(next, [id(2), id(1)]);
+        assert_eq!(action, Toggle::Save(vec![id(2)]));
+        // Only the log-value version left ticked: nothing to save yet.
+        let (next, action) = toggle(&[id(3), id(1)], id(3), Some(id(1)), None);
+        assert_eq!(next, [id(1)]);
+        assert_eq!(action, Toggle::Wait);
+    }
+
+    #[test]
+    fn with_a_value_the_log_value_version_is_saved_with_the_others() {
+        let (next, action) = toggle(&[id(2)], id(1), Some(id(1)), Some(80.0));
+        assert_eq!(next, [id(2), id(1)]);
+        assert_eq!(action, Toggle::Save(vec![id(2), id(1)]));
     }
 
     #[test]

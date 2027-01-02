@@ -719,19 +719,7 @@ impl Cx {
             let level = self.word(e, "level", &at, &["mini", "plus", "elite", "null"], |s| {
                 Level::parse(s)
             });
-            let version_key = join(&at, "version");
-            let version = self.field(e, "version", &at, "the id of one of the habit's versions");
-            let version_id = version.and_then(|v| {
-                let id = v.as_str().and_then(|s| Uuid::parse_str(s).ok());
-                if id.is_none() {
-                    self.invalid(
-                        version_key.clone(),
-                        v,
-                        format!("a UUID such as {UUID_EXAMPLE}"),
-                    );
-                }
-                id
-            });
+            let ids = self.version_ids(e, &at);
             let value = match e.get("value") {
                 None => Some(None),
                 Some(v) => match v.as_f64() {
@@ -742,29 +730,45 @@ impl Cx {
                     }
                 },
             };
-            let found = version_id.and_then(|id| {
-                let found = versions
+            // Each id must be one of the habit's versions.
+            let mut found: Vec<&Version> = Vec::new();
+            let mut all_found = ids.is_some();
+            for (id, key) in ids.iter().flatten() {
+                match versions
                     .iter()
                     .filter_map(|(_, v)| v.as_ref())
-                    .find(|v| v.id.0 == id);
-                if found.is_none() && all_readable {
-                    self.errors.push(ImportError::UnknownVersion {
-                        at: version_key.clone(),
-                        id: id.to_string(),
-                        known: known.clone(),
-                    });
+                    .find(|v| v.id.0 == *id)
+                {
+                    Some(v) if found.iter().any(|f| f.id == v.id) => {
+                        self.errors.push(ImportError::DuplicateId {
+                            at: key.clone(),
+                            id: id.to_string(),
+                        });
+                        all_found = false;
+                    }
+                    Some(v) => found.push(v),
+                    None => {
+                        all_found = false;
+                        if all_readable {
+                            self.errors.push(ImportError::UnknownVersion {
+                                at: key.clone(),
+                                id: id.to_string(),
+                                known: known.clone(),
+                            });
+                        }
+                    }
                 }
-                found
-            });
-            if let (Some(level), Some(found), Some(value), Some(period), Some(habit)) =
-                (level, found, value, period, habit)
+            }
+            if let (Some(level), true, Some(value), Some(period), Some(habit)) =
+                (level, all_found, value, period, habit)
             {
+                let logs = found.iter().any(|v| v.log_value);
                 let value_problem = match value {
                     Some(_) if !has_tracker => Some("\"value\" needs a habit with a tracker"),
-                    Some(_) if !found.log_value => {
+                    Some(_) if !logs => {
                         Some("\"value\" is only allowed on the \"logValue\" version")
                     }
-                    None if found.log_value => Some(
+                    None if logs => Some(
                         "the \"logValue\" version needs a \"value\" (logging it is the check-in)",
                     ),
                     _ => None,
@@ -775,24 +779,77 @@ impl Cx {
                         why,
                     });
                 }
-                if found.level != level {
+                if let Some(other) = found.iter().find(|v| v.level != level) {
                     self.errors.push(ImportError::LevelMismatch {
                         at: join(&at, "level"),
                         entry: level,
-                        version: found.level,
+                        version: other.level,
                     });
                     continue;
                 }
+                // In the order of the habit's versions, as the app stores them.
+                let mut ids: Vec<VersionId> = found.iter().map(|v| v.id).collect();
+                ids.sort_by_key(|id| {
+                    versions
+                        .iter()
+                        .position(|(_, v)| v.as_ref().is_some_and(|v| v.id == *id))
+                });
                 out.push(CheckIn {
                     habit: HabitId(habit),
                     period,
                     level,
-                    version: found.id,
+                    versions: ids,
                     value,
                 });
             }
         }
         out
+    }
+
+    /// The version ids of a tracked entry with the path of each: `version` (one
+    /// id) or `versions` (a non-empty list), never both. `None` when they could
+    /// not be read (the problems are reported).
+    fn version_ids(&mut self, e: &Map<String, Value>, at: &str) -> Option<Vec<(Uuid, String)>> {
+        let expected = format!("a UUID such as {UUID_EXAMPLE}");
+        let one = |cx: &mut Self, v: &Value, key: String| {
+            let id = v.as_str().and_then(|s| Uuid::parse_str(s).ok());
+            if id.is_none() {
+                cx.invalid(key.clone(), v, expected.clone());
+            }
+            id.map(|id| (id, key))
+        };
+        match (e.get("version"), e.get("versions")) {
+            (Some(_), Some(_)) => {
+                self.errors.push(ImportError::Invalid {
+                    at: join(at, "versions"),
+                    found: "both \"version\" and \"versions\"".into(),
+                    expected: "only one of \"version\" (one id) or \"versions\" (a list)".into(),
+                });
+                None
+            }
+            (Some(v), None) => one(self, v, join(at, "version")).map(|id| vec![id]),
+            (None, Some(Value::Array(list))) if !list.is_empty() => {
+                let base = join(at, "versions");
+                let ids: Vec<_> = list
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| one(self, v, format!("{base}[{i}]")))
+                    .collect();
+                ids.into_iter().collect()
+            }
+            (None, Some(v)) => {
+                self.invalid(join(at, "versions"), v, "a non-empty array of version ids");
+                None
+            }
+            (None, None) => {
+                self.errors.push(ImportError::Missing {
+                    at: join(at, "version"),
+                    expected: "the id of one of the habit's versions (or a list in \"versions\")"
+                        .into(),
+                });
+                None
+            }
+        }
     }
 
     /// The version rules every export satisfies: at most one log-value
@@ -1020,6 +1077,105 @@ mod tests {
         assert!(
             e[1].starts_with("habits[0].tracked[1].value: the \"logValue\" version needs a"),
             "{e:?}"
+        );
+    }
+
+    fn entry_of(period: &str, versions: &str, level: &str, value: &str) -> String {
+        format!(r#"{{"period": "{period}", "level": "{level}", "versions": {versions}{value}}}"#)
+    }
+
+    #[test]
+    fn a_check_in_may_list_several_versions_of_its_level() {
+        let json = doc(&format!(
+            "{}, {}",
+            entry_of(
+                "2026-W41",
+                &format!(r#"["{LOG}", "{MINI}"]"#),
+                "mini",
+                r#", "value": 3"#
+            ),
+            entry_of("2026-W42", &format!(r#"["{MINI}"]"#), "mini", "")
+        ));
+        let import = parse_export(&json).unwrap();
+        let by_period: Vec<_> = import.check_ins.iter().map(|c| c.versions.len()).collect();
+        assert_eq!(by_period, [2, 1]);
+        assert_eq!(import.check_ins[0].value, Some(3.0));
+    }
+
+    #[test]
+    fn the_versions_of_a_check_in_are_stored_in_the_habits_order() {
+        let json = doc(&entry_of(
+            "2026-W41",
+            &format!(r#"["{MINI}", "{LOG}"]"#),
+            "mini",
+            r#", "value": 3"#,
+        ));
+        let import = parse_export(&json).unwrap();
+        let ids: Vec<String> = import.check_ins[0]
+            .versions
+            .iter()
+            .map(|v| v.0.to_string())
+            .collect();
+        assert_eq!(ids, [LOG, MINI]);
+    }
+
+    #[test]
+    fn version_and_versions_together_are_refused() {
+        let both = format!(
+            r#"{{"period": "2026-W41", "level": "mini", "version": "{MINI}", "versions": ["{MINI}"]}}"#
+        );
+        let e = errors(&doc(&both));
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(
+            e[0].starts_with("habits[0].tracked[0].versions: found both"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn a_bad_versions_list_says_which_item() {
+        let e = errors(&doc(&entry_of("2026-W41", r#"[]"#, "mini", "")));
+        assert_eq!(
+            e,
+            [
+                "habits[0].tracked[0].versions: found an array, expected a non-empty array of version ids"
+            ]
+        );
+        let e = errors(&doc(&entry_of(
+            "2026-W41",
+            &format!(r#"["{MINI}", "nope", "{MINI}"]"#),
+            "mini",
+            "",
+        )));
+        assert!(
+            e[0].starts_with("habits[0].tracked[0].versions[1]: found \"nope\""),
+            "{e:?}"
+        );
+        let e = errors(&doc(&entry_of(
+            "2026-W41",
+            &format!(r#"["{MINI}", "{MINI}"]"#),
+            "mini",
+            "",
+        )));
+        assert_eq!(
+            e,
+            [format!(
+                "habits[0].tracked[0].versions[1]: id {MINI} is used more than once"
+            )]
+        );
+    }
+
+    #[test]
+    fn every_listed_version_must_have_the_entrys_level() {
+        let e = errors(&doc(&entry_of(
+            "2026-W41",
+            &format!(r#"["{MINI}", "{PLUS}"]"#),
+            "mini",
+            "",
+        )));
+        assert_eq!(
+            e,
+            ["habits[0].tracked[0].level: level is mini but the version is a plus version"]
         );
     }
 

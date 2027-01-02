@@ -43,6 +43,11 @@ where
     )
     .await;
     the_golden_document_survives_import_export(Habits::new(fresh().await)).await;
+    a_check_in_with_several_versions_survives_export_import_export(
+        Habits::new(fresh().await),
+        Habits::new(fresh().await),
+    )
+    .await;
     import_refuses_a_database_with_habits_and_a_bad_file_changes_nothing(
         Habits::new(fresh().await),
         Habits::new(fresh().await),
@@ -439,6 +444,52 @@ async fn an_ended_habit_and_mixed_cadences_survive_export_import_export<
     }
     round_trip(&from, &to, d(11, 20)).await;
     assert_eq!(to.ended(Cadence::Daily).await.unwrap().len(), 1);
+}
+
+/// One version is exported as `version`, several as the list `versions` (#97).
+async fn a_check_in_with_several_versions_survives_export_import_export<
+    P: Persistence,
+    Q: Persistence,
+>(
+    from: Habits<P>,
+    to: Habits<Q>,
+) {
+    let saved = from
+        .save_habit(plain("Read", Cadence::Daily), d(11, 10))
+        .await
+        .unwrap();
+    let mut edit = HabitEdit::from_habit(&saved);
+    edit.versions.push(VersionEdit {
+        id: None,
+        level: Level::Mini,
+        text: "a second mini".into(),
+    });
+    let habit = from.update_habit(edit, d(11, 10)).await.unwrap();
+    let day = |n| Period::containing(Cadence::Daily, d(11, n));
+    let minis: Vec<VersionId> = habit
+        .versions
+        .iter()
+        .filter(|v| v.level == Level::Mini)
+        .map(|v| v.id)
+        .collect();
+    from.check_in_versions(habit.id, day(11), Level::Mini, &minis, None, d(11, 12))
+        .await
+        .unwrap();
+    from.check_in(habit.id, day(12), Level::Mini, minis[0], d(11, 12))
+        .await
+        .unwrap();
+    let json = round_trip(&from, &to, d(11, 13)).await;
+    assert_eq!(json.matches("\"versions\": [\"").count(), 1, "{json}");
+    assert_eq!(json.matches("\"version\": \"").count(), 1, "{json}");
+    let w = to.window(Cadence::Daily, d(11, 13)).await.unwrap();
+    let cell = |n: i64| {
+        w[0].cells
+            .iter()
+            .find(|c| c.period == day(n as u32))
+            .unwrap()
+    };
+    assert_eq!(cell(11).versions, minis);
+    assert_eq!(cell(12).versions, vec![minis[0]]);
 }
 
 /// The golden file with its `<uuid N>` placeholders made real v4 uuids.

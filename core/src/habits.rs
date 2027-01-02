@@ -172,13 +172,16 @@ impl From<CheckInError> for Error {
     }
 }
 
-/// One period of one habit done at a level with one of that level's versions.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// One period of one habit done at a level with one or more of that level's
+/// versions (#97). The level alone decides what counts: one mini or thirty are
+/// both a mini.
+#[derive(Debug, Clone, PartialEq)]
 pub struct CheckIn {
     pub habit: HabitId,
     pub period: Period,
     pub level: Level,
-    pub version: VersionId,
+    /// At least one, all of `level`, in the order of the habit's versions.
+    pub versions: Vec<VersionId>,
     /// The tracker value recorded with this check-in. `f64`: values are
     /// user-typed decimals that are only displayed and compared, never summed.
     pub value: Option<f64>,
@@ -214,8 +217,8 @@ impl std::error::Error for Error {}
 pub struct Cell {
     pub period: Period,
     pub state: PeriodState,
-    /// The version the check-in used, when the period is done.
-    pub version: Option<VersionId>,
+    /// The versions the check-in used, when the period is done (else empty).
+    pub versions: Vec<VersionId>,
     /// The value recorded with the check-in, when the period is done.
     pub value: Option<f64>,
     /// The target in effect for this period, if the habit has one by then.
@@ -569,9 +572,10 @@ impl<P: Persistence> Habits<P> {
                         Cell {
                             period,
                             state,
-                            version: done
+                            versions: done
                                 .filter(|_| matches!(state, PeriodState::Done(_)))
-                                .map(|c| c.version),
+                                .map(|c| c.versions.clone())
+                                .unwrap_or_default(),
                             value: done
                                 .filter(|_| matches!(state, PeriodState::Done(_)))
                                 .and_then(|c| c.value),
@@ -692,28 +696,60 @@ impl<P: Persistence> Habits<P> {
         value: Option<f64>,
         today: NaiveDate,
     ) -> Result<CheckIn, Error> {
+        self.check_in_versions(habit, period, level, &[version], value, today)
+            .await
+    }
+
+    /// Log `period` as done at `level` with several of that level's versions
+    /// at once (#97), replacing any earlier check-in for that period. Every
+    /// version must be one of the habit's at `level`; a repeated one counts
+    /// once, and they are stored in the order of the habit's versions. An
+    /// archived version can only stay where the stored check-in already has
+    /// it. The `value` goes with the log-value version: required when it is
+    /// among `versions`, refused when it is not.
+    pub async fn check_in_versions(
+        &self,
+        habit: HabitId,
+        period: Period,
+        level: Level,
+        versions: &[VersionId],
+        value: Option<f64>,
+        today: NaiveDate,
+    ) -> Result<CheckIn, Error> {
         let habit = self.editable(habit, period, today).await?;
-        let v = habit
-            .versions
-            .iter()
-            .find(|v| v.id == version)
-            .ok_or(CheckInError::UnknownVersion)?;
-        if v.level != level {
-            return Err(CheckInError::VersionLevelMismatch.into());
+        if versions.is_empty() {
+            return Err(CheckInError::UnknownVersion.into());
         }
+        let mut chosen = Vec::new();
+        for id in versions {
+            let v = habit
+                .versions
+                .iter()
+                .find(|v| v.id == *id)
+                .ok_or(CheckInError::UnknownVersion)?;
+            if v.level != level {
+                return Err(CheckInError::VersionLevelMismatch.into());
+            }
+            chosen.push(v);
+        }
+        chosen.sort_by_key(|c| habit.versions.iter().position(|v| v.id == c.id));
+        chosen.dedup_by_key(|v| v.id);
         // An archived version cannot be newly chosen, but the check-in that
-        // already uses it may be corrected (value, same version).
-        let stored = self
+        // already uses it may be corrected (value, same versions).
+        let stored: Vec<VersionId> = self
             .store
             .check_ins(habit.cadence)
             .await?
             .into_iter()
-            .any(|c| c.habit == habit.id && c.period == period && c.version == version);
-        if v.archived && !stored {
+            .find(|c| c.habit == habit.id && c.period == period)
+            .map(|c| c.versions)
+            .unwrap_or_default();
+        if chosen.iter().any(|v| v.archived && !stored.contains(&v.id)) {
             return Err(CheckInError::VersionArchived.into());
         }
+        let logs = chosen.iter().any(|v| v.log_value);
         // Picking the log-value version means logging the value.
-        if v.log_value && value.is_none() {
+        if logs && value.is_none() {
             return Err(CheckInError::ValueRequired.into());
         }
         if let Some(value) = value {
@@ -723,7 +759,7 @@ impl<P: Persistence> Habits<P> {
             if !value.is_finite() {
                 return Err(CheckInError::InvalidValue.into());
             }
-            if !v.log_value {
+            if !logs {
                 return Err(CheckInError::ValueOnlyWithLogValue.into());
             }
         }
@@ -731,10 +767,10 @@ impl<P: Persistence> Habits<P> {
             habit: habit.id,
             period,
             level,
-            version,
+            versions: chosen.iter().map(|v| v.id).collect(),
             value,
         };
-        self.store.set_check_in(check_in).await?;
+        self.store.set_check_in(check_in.clone()).await?;
         Ok(check_in)
     }
 

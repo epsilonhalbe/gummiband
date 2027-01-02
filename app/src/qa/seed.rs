@@ -557,7 +557,7 @@ mod tests {
             })
             .expect("an archived version");
         assert!(
-            habit.points.iter().any(|p| p.version == Some(archived)),
+            habit.points.iter().any(|p| p.versions.contains(&archived)),
             "check-ins still use the archived version"
         );
     }
