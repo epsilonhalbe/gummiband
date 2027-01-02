@@ -163,7 +163,7 @@ mod tests {
         HistoryPoint {
             period: Period::containing(cadence, date),
             state,
-            version: None,
+            versions: Vec::new(),
             value: None,
             hit: None,
         }

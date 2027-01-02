@@ -136,6 +136,10 @@ where
     the_log_value_version_cannot_be_edited_or_archived(Habits::new(fresh().await)).await;
     removing_the_tracker_needs_another_mini(Habits::new(fresh().await)).await;
     a_check_in_with_the_log_value_version_needs_a_value(Habits::new(fresh().await)).await;
+    a_check_in_can_hold_several_versions_of_its_level(Habits::new(fresh().await)).await;
+    several_versions_must_share_one_level_and_exist(Habits::new(fresh().await)).await;
+    the_log_value_version_can_share_a_check_in_with_other_minis(Habits::new(fresh().await)).await;
+    an_archived_version_stays_in_a_check_in_but_cannot_join_one(Habits::new(fresh().await)).await;
     crate::test_support::export_contract::run_all(&fresh).await;
 }
 
@@ -762,7 +766,7 @@ async fn archiving_hides_a_version_but_keeps_it_in_history<P: Persistence>(h: Ha
     assert!(edit.versions.iter().all(|v| v.id != Some(first)));
     // The past check-in keeps pointing at it, with its text unchanged.
     let window = h.window(Cadence::Daily, day(22)).await.unwrap();
-    assert_eq!(window[0].cells[6].version, Some(first));
+    assert_eq!(window[0].cells[6].versions, vec![first]);
     assert_eq!(find(first).text, habit.versions[0].text);
 }
 
@@ -1140,6 +1144,147 @@ async fn a_check_in_with_the_log_value_version_needs_a_value<P: Persistence>(h: 
     assert_eq!(value_at(&h, 21).await, None);
 }
 
+async fn versions_of<P: Persistence>(
+    h: &Habits<P>,
+    today: u32,
+    cell: usize,
+) -> Vec<crate::VersionId> {
+    h.window(Cadence::Daily, day(today)).await.unwrap()[0].cells[cell]
+        .versions
+        .clone()
+}
+
+/// One or thirty versions of a level are one check-in at that level (#97).
+async fn a_check_in_can_hold_several_versions_of_its_level<P: Persistence>(h: Habits<P>) {
+    let (habit, first, second) = with_two_minis(&h).await;
+    // Given in the wrong order and with a repeat: stored once each, in the
+    // order of the habit's versions.
+    let saved = h
+        .check_in_versions(
+            habit.id,
+            p(22),
+            Level::Mini,
+            &[second, first, second],
+            None,
+            day(22),
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved.versions, vec![first, second]);
+    assert_eq!(versions_of(&h, 22, 7).await, vec![first, second]);
+    assert_eq!(state_of(&h, 22, 7).await, PeriodState::Done(Level::Mini));
+    // The streak counts one done period, as for a single version.
+    let w = h.window(Cadence::Daily, day(22)).await.unwrap();
+    assert_eq!(w[0].streak.count, 1);
+    // Saving again replaces the whole selection.
+    h.check_in(habit.id, p(22), Level::Mini, second, day(22))
+        .await
+        .unwrap();
+    assert_eq!(versions_of(&h, 22, 7).await, vec![second]);
+    h.clear(habit.id, p(22), day(22)).await.unwrap();
+    assert!(versions_of(&h, 22, 7).await.is_empty());
+}
+
+async fn several_versions_must_share_one_level_and_exist<P: Persistence>(h: Habits<P>) {
+    let (habit, first, _) = with_two_minis(&h).await;
+    let plus = version(&habit, Level::Plus);
+    refused(
+        h.check_in_versions(habit.id, p(22), Level::Mini, &[first, plus], None, day(22))
+            .await,
+        CheckInError::VersionLevelMismatch,
+    );
+    refused(
+        h.check_in_versions(habit.id, p(22), Level::Mini, &[], None, day(22))
+            .await,
+        CheckInError::UnknownVersion,
+    );
+    let other = h.save_habit(draft("Other"), day(22)).await.unwrap();
+    refused(
+        h.check_in_versions(
+            habit.id,
+            p(22),
+            Level::Mini,
+            &[first, version(&other, Level::Mini)],
+            None,
+            day(22),
+        )
+        .await,
+        CheckInError::UnknownVersion,
+    );
+    assert_eq!(state_of(&h, 22, 7).await, PeriodState::Pending);
+}
+
+async fn the_log_value_version_can_share_a_check_in_with_other_minis<P: Persistence>(h: Habits<P>) {
+    let habit = h.save_habit(tracked("Weigh"), day(20)).await.unwrap();
+    let log = log_id(&habit);
+    let own = version(&habit, Level::Mini);
+    // The log-value version in the set still needs the value ...
+    refused(
+        h.check_in_versions(habit.id, p(22), Level::Mini, &[log, own], None, day(22))
+            .await,
+        CheckInError::ValueRequired,
+    );
+    h.check_in_versions(
+        habit.id,
+        p(22),
+        Level::Mini,
+        &[log, own],
+        Some(82.5),
+        day(22),
+    )
+    .await
+    .unwrap();
+    assert_eq!(value_at(&h, 22).await, Some(82.5));
+    assert_eq!(versions_of(&h, 22, 7).await, vec![log, own]);
+    // ... and a value without it is refused.
+    refused(
+        h.check_in_versions(habit.id, p(22), Level::Mini, &[own], Some(82.5), day(22))
+            .await,
+        CheckInError::ValueOnlyWithLogValue,
+    );
+    assert_eq!(value_at(&h, 22).await, Some(82.5));
+}
+
+async fn an_archived_version_stays_in_a_check_in_but_cannot_join_one<P: Persistence>(h: Habits<P>) {
+    let (habit, first, second) = with_two_minis(&h).await;
+    h.check_in_versions(
+        habit.id,
+        p(22),
+        Level::Mini,
+        &[first, second],
+        None,
+        day(22),
+    )
+    .await
+    .unwrap();
+    h.archive_version(habit.id, first).await.unwrap();
+    // The stored check-in keeps it, also when saved again with it.
+    assert_eq!(versions_of(&h, 22, 7).await, vec![first, second]);
+    h.check_in_versions(
+        habit.id,
+        p(22),
+        Level::Mini,
+        &[first, second],
+        None,
+        day(22),
+    )
+    .await
+    .unwrap();
+    // Another period cannot pick it up.
+    refused(
+        h.check_in_versions(
+            habit.id,
+            p(21),
+            Level::Mini,
+            &[first, second],
+            None,
+            day(22),
+        )
+        .await,
+        CheckInError::VersionArchived,
+    );
+}
+
 async fn state_of<P: Persistence>(h: &Habits<P>, today: u32, cell: usize) -> PeriodState {
     h.window(Cadence::Daily, day(today)).await.unwrap()[0].cells[cell].state
 }
@@ -1156,8 +1301,8 @@ async fn check_in_marks_the_current_period_done<P: Persistence>(h: Habits<P>) {
         .unwrap();
     assert_eq!(state_of(&h, 22, 7).await, PeriodState::Done(Level::Plus));
     let w = h.window(Cadence::Daily, day(22)).await.unwrap();
-    assert_eq!(w[0].cells[7].version, Some(v));
-    assert_eq!(w[0].cells[6].version, None);
+    assert_eq!(w[0].cells[7].versions, vec![v]);
+    assert_eq!(w[0].cells[6].versions, vec![]);
 }
 
 async fn checking_in_again_replaces<P: Persistence>(h: Habits<P>) {
@@ -1435,7 +1580,7 @@ async fn every_cadence_checks_in_backfills_and_clears<P: Persistence>(h: Habits<
             .unwrap();
         let w = win().await;
         assert_eq!(cell(&w, 0).state, PeriodState::Done(Level::Mini), "{c:?}");
-        assert_eq!(cell(&w, 0).version, Some(mini));
+        assert_eq!(cell(&w, 0).versions, vec![mini]);
         assert_eq!(cell(&w, -2).state, PeriodState::Done(Level::Elite));
         assert_eq!(cell(&w, -1).state, PeriodState::Missed);
 

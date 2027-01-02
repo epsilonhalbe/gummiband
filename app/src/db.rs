@@ -158,6 +158,27 @@ async fn insert_version(
 }
 
 /// Replace the whole ladder of a habit.
+/// Store the versions of `c`, which has a `check_in` row already.
+async fn write_check_in_versions(
+    tx: &mut sqlx::SqliteConnection,
+    c: &CheckIn,
+) -> Result<(), StorageError> {
+    for version in &c.versions {
+        sqlx::query(
+            "INSERT INTO check_in_version (habit_id, period, version_id) \
+             VALUES ((SELECT id FROM habit WHERE uuid = ?), ?, \
+                     (SELECT id FROM version WHERE uuid = ?))",
+        )
+        .bind(c.habit.0.to_string())
+        .bind(c.period.key())
+        .bind(version.0.to_string())
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+    }
+    Ok(())
+}
+
 async fn write_targets(
     conn: &mut sqlx::SqliteConnection,
     habit: i64,
@@ -455,18 +476,17 @@ impl Persistence for SqlitePersistence {
         }
         for c in &check_ins {
             sqlx::query(
-                "INSERT INTO check_in (habit_id, period, level, version_id, value) \
-                 VALUES ((SELECT id FROM habit WHERE uuid = ?), ?, ?, \
-                         (SELECT id FROM version WHERE uuid = ?), ?)",
+                "INSERT INTO check_in (habit_id, period, level, value) \
+                 VALUES ((SELECT id FROM habit WHERE uuid = ?), ?, ?, ?)",
             )
             .bind(c.habit.0.to_string())
             .bind(c.period.key())
             .bind(c.level.as_str())
-            .bind(c.version.0.to_string())
             .bind(c.value)
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
+            write_check_in_versions(&mut tx, c).await?;
         }
         tx.commit().await.map_err(storage)?;
         Ok(Ok(()))
@@ -485,56 +505,98 @@ impl Persistence for SqlitePersistence {
     }
 
     async fn set_check_in(&self, c: CheckIn) -> Result<(), StorageError> {
+        // One transaction: the check-in and its versions change together.
+        let mut tx = self.pool.begin().await.map_err(storage)?;
         sqlx::query(
-            "INSERT INTO check_in (habit_id, period, level, version_id, value) \
-             VALUES ((SELECT id FROM habit WHERE uuid = ?), ?, ?, \
-                     (SELECT id FROM version WHERE uuid = ?), ?) \
+            "INSERT INTO check_in (habit_id, period, level, value) \
+             VALUES ((SELECT id FROM habit WHERE uuid = ?), ?, ?, ?) \
              ON CONFLICT (habit_id, period) DO UPDATE SET \
-             level = excluded.level, version_id = excluded.version_id, value = excluded.value",
+             level = excluded.level, value = excluded.value",
         )
         .bind(c.habit.0.to_string())
         .bind(c.period.key())
         .bind(c.level.as_str())
-        .bind(c.version.0.to_string())
         .bind(c.value)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(storage)?;
+        sqlx::query(
+            "DELETE FROM check_in_version \
+             WHERE habit_id = (SELECT id FROM habit WHERE uuid = ?) AND period = ?",
+        )
+        .bind(c.habit.0.to_string())
+        .bind(c.period.key())
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+        write_check_in_versions(&mut tx, &c).await?;
+        tx.commit().await.map_err(storage)?;
         Ok(())
     }
 
     async fn clear_check_in(&self, habit: HabitId, period: Period) -> Result<(), StorageError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
         sqlx::query(
-            "DELETE FROM check_in WHERE habit_id = (SELECT id FROM habit WHERE uuid = ?) \
-             AND period = ?",
+            "DELETE FROM check_in_version \
+             WHERE habit_id = (SELECT id FROM habit WHERE uuid = ?) AND period = ?",
         )
         .bind(habit.0.to_string())
         .bind(period.key())
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(storage)?;
+        sqlx::query(
+            "DELETE FROM check_in \
+             WHERE habit_id = (SELECT id FROM habit WHERE uuid = ?) AND period = ?",
+        )
+        .bind(habit.0.to_string())
+        .bind(period.key())
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+        tx.commit().await.map_err(storage)?;
         Ok(())
     }
 
     async fn check_ins(&self, cadence: Cadence) -> Result<Vec<CheckIn>, StorageError> {
         let rows = sqlx::query(
-            "SELECT h.uuid AS habit_uuid, v.uuid AS version_uuid, c.period, c.level, c.value \
-             FROM check_in c JOIN habit h ON h.id = c.habit_id \
-             JOIN version v ON v.id = c.version_id WHERE h.cadence = ?",
+            "SELECT h.uuid AS habit_uuid, c.period, c.level, c.value \
+             FROM check_in c JOIN habit h ON h.id = c.habit_id WHERE h.cadence = ?",
         )
         .bind(cadence.as_str())
         .fetch_all(&self.pool)
         .await
         .map_err(storage)?;
+        // The versions in the order of the habit's (row ids), one read for all.
+        let version_rows = sqlx::query(
+            "SELECT h.uuid AS habit_uuid, cv.period, v.uuid AS version_uuid \
+             FROM check_in_version cv JOIN habit h ON h.id = cv.habit_id \
+             JOIN version v ON v.id = cv.version_id WHERE h.cadence = ? ORDER BY v.id",
+        )
+        .bind(cadence.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        let mut versions: HashMap<(String, String), Vec<VersionId>> = HashMap::new();
+        for r in version_rows {
+            versions
+                .entry((r.get("habit_uuid"), r.get("period")))
+                .or_default()
+                .push(VersionId(parse_uuid(&r.get::<String, _>("version_uuid"))?));
+        }
         let mut out = Vec::new();
         for r in rows {
             let key: String = r.get("period");
             let level: String = r.get("level");
+            let habit_uuid: String = r.get("habit_uuid");
+            let versions = versions
+                .remove(&(habit_uuid.clone(), key.clone()))
+                .unwrap_or_default();
             out.push(CheckIn {
-                habit: HabitId(parse_uuid(&r.get::<String, _>("habit_uuid"))?),
+                habit: HabitId(parse_uuid(&habit_uuid)?),
                 period: Period::from_key(cadence, &key).ok_or_else(|| corrupt("period", &key))?,
                 level: Level::parse(&level).ok_or_else(|| corrupt("level", &level))?,
-                version: VersionId(parse_uuid(&r.get::<String, _>("version_uuid"))?),
+                versions,
                 value: r.get("value"),
             });
         }
@@ -686,6 +748,59 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, sqlx::migrate!("./migrations").iter().count() as i64);
+    }
+
+    /// A database from before #97 (one `version_id` per check-in) keeps every
+    /// check-in, its value and its version when the second migration runs.
+    #[tokio::test]
+    async fn the_multi_version_migration_keeps_existing_check_ins() {
+        let key = DbKey::from_bytes(crate::db_key::HOST_KEY);
+        let opts = keyed(SqliteConnectOptions::new(), &key)
+            .in_memory(true)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(opts)
+            .await
+            .unwrap();
+        let run = |sql: &'static str| {
+            let pool = pool.clone();
+            async move { sqlx::raw_sql(sql).execute(&pool).await.unwrap() }
+        };
+        run(include_str!("../migrations/0001_init.sql")).await;
+        run("INSERT INTO habit (uuid, title, cadence, created_period) \
+                 VALUES ('h1', 'Weigh', 'daily', '2026-11-20'); \
+             INSERT INTO version (uuid, habit_id, level, text) VALUES ('v1', 1, 'mini', 'a'); \
+             INSERT INTO version (uuid, habit_id, level, text) VALUES ('v2', 1, 'plus', 'b'); \
+             INSERT INTO check_in VALUES (1, '2026-11-21', 'mini', 1, 82.5); \
+             INSERT INTO check_in VALUES (1, '2026-11-22', 'plus', 2, NULL);")
+        .await;
+        run(include_str!(
+            "../migrations/0002_multi_version_check_in.sql"
+        ))
+        .await;
+        let rows: Vec<(String, String, Option<f64>, i64)> = sqlx::query_as(
+            "SELECT c.period, c.level, c.value, cv.version_id FROM check_in c \
+             JOIN check_in_version cv ON cv.habit_id = c.habit_id AND cv.period = c.period \
+             ORDER BY c.period",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("2026-11-21".into(), "mini".into(), Some(82.5), 1),
+                ("2026-11-22".into(), "plus".into(), None, 2),
+            ]
+        );
+        // Clearing a check-in takes its versions with it.
+        run("DELETE FROM check_in WHERE period = '2026-11-21'").await;
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM check_in_version")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 1);
     }
 
     #[tokio::test]

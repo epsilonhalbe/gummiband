@@ -3,7 +3,7 @@
 
 use crate::{Habit, HistoryPoint, Level, Period, PeriodState, Target};
 
-/// The version a check-in was made with, as it reads now.
+/// A version a check-in was made with, as it reads now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadoutVersion {
     pub text: String,
@@ -36,7 +36,9 @@ pub struct Readout {
     pub period: Period,
     /// `None` for a missed period.
     pub level: Option<Level>,
-    pub version: Option<ReadoutVersion>,
+    /// The versions the check-in used, in the order of the habit's versions;
+    /// empty for a missed period.
+    pub versions: Vec<ReadoutVersion>,
     pub value: Option<ReadoutValue>,
     pub target: Option<ReadoutTarget>,
 }
@@ -54,7 +56,7 @@ pub fn readout(habit: &Habit, point: &HistoryPoint) -> Readout {
         return Readout {
             period: point.period,
             level: None,
-            version: None,
+            versions: Vec::new(),
             value: None,
             target: None,
         };
@@ -68,14 +70,16 @@ pub fn readout(habit: &Habit, point: &HistoryPoint) -> Readout {
     Readout {
         period: point.period,
         level: Some(level),
-        version: point
-            .version
-            .and_then(|id| habit.versions.iter().find(|v| v.id == id))
+        versions: point
+            .versions
+            .iter()
+            .filter_map(|id| habit.versions.iter().find(|v| v.id == *id))
             .map(|v| ReadoutVersion {
                 text: v.text.clone(),
                 archived: v.archived,
                 log_value: v.log_value,
-            }),
+            })
+            .collect(),
         value: point.value.map(|value| ReadoutValue {
             value,
             unit: unit(),
@@ -146,7 +150,7 @@ mod tests {
         HistoryPoint {
             period,
             state: PeriodState::Done(Level::Mini),
-            version: Some(VersionId(Uuid::from_u128(version as u128))),
+            versions: vec![VersionId(Uuid::from_u128(version as u128))],
             value,
             hit,
         }
@@ -163,7 +167,7 @@ mod tests {
         let p = HistoryPoint {
             period: per(Cadence::Daily, 11, 3),
             state: PeriodState::Missed,
-            version: None,
+            versions: Vec::new(),
             value: None,
             hit: None,
         };
@@ -174,7 +178,7 @@ mod tests {
             Readout {
                 period: p.period,
                 level: None,
-                version: None,
+                versions: Vec::new(),
                 value: None,
                 target: None,
             }
@@ -188,12 +192,12 @@ mod tests {
         let r = readout(&h, &p);
         assert_eq!(r.level, Some(Level::Mini));
         assert_eq!(
-            r.version,
-            Some(ReadoutVersion {
+            r.versions,
+            vec![ReadoutVersion {
                 text: "Step on the scale".into(),
                 archived: false,
                 log_value: false,
-            })
+            }]
         );
         assert_eq!(
             r.value,
@@ -272,12 +276,12 @@ mod tests {
         let h = habit(Cadence::Daily);
         let r = readout(&h, &done(per(Cadence::Daily, 11, 3), 2, None, None));
         assert_eq!(
-            r.version,
-            Some(ReadoutVersion {
+            r.versions,
+            vec![ReadoutVersion {
                 text: "Old routine".into(),
                 archived: true,
                 log_value: false,
-            })
+            }]
         );
     }
 

@@ -62,14 +62,22 @@ pub fn ReadoutView() -> Element {
     };
     let r = &s.readout;
     let date = panel_title(lang, r.period);
-    let version = r.version.as_ref().map(|v| {
-        let text = version_text(lang, &v.text, v.log_value);
-        if v.archived {
-            t!(lang, "readout-archived-version", version = text)
-        } else {
-            text
-        }
-    });
+    // Every version of the check-in, in the habit's order (#97).
+    let version = Some(
+        r.versions
+            .iter()
+            .map(|v| {
+                let text = version_text(lang, &v.text, v.log_value);
+                if v.archived {
+                    t!(lang, "readout-archived-version", version = text)
+                } else {
+                    text
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
+    .filter(|text| !text.is_empty());
     let kind = r.level.map_or(MarkerKind::Missed, MarkerKind::of_level);
     let level = kind.label(lang);
     let value = r.value.as_ref().map(|v| value_text(lang, v.value, &v.unit));

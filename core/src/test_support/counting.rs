@@ -148,7 +148,7 @@ pub async fn seed<P: Persistence>(store: &P, habits: usize, days: u64, today: Na
                     habit: habit.id,
                     period: Period::containing(Cadence::Daily, first + Days::new(d)),
                     level: Level::Mini,
-                    version: mini,
+                    versions: vec![mini],
                     value: None,
                 })
                 .await
