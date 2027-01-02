@@ -3,7 +3,7 @@
 
 use dioxus::prelude::*;
 
-use crate::export::{PlatformExporter, share_export};
+use crate::export::{Delivery, PlatformExporter, share_export};
 use crate::i18n::{t, use_lang};
 use crate::progress::ProgressChart;
 use crate::readout::provide_selection;
@@ -33,9 +33,13 @@ pub fn OverviewScreen(store: Store) -> Element {
                     spawn(async move {
                         let shared = share_export(&habits, &PlatformExporter::default(), today(), lang)
                             .await
-                            .map(|json| Shared {
-                                bytes: json.len(),
-                                preview: preview(&json),
+                            .map(|sent| Shared {
+                                bytes: sent.json.len(),
+                                preview: preview(&sent.json),
+                                saved_as: match sent.delivery {
+                                    Delivery::Shared => None,
+                                    Delivery::Saved(name) => Some(name),
+                                },
                             })
                             .map_err(|e| e.text(lang));
                         outcome.set(Some(shared));
@@ -84,7 +88,14 @@ pub fn OverviewScreen(store: Store) -> Element {
                 None => rsx! {},
                 Some(Ok(shared)) => rsx! {
                     div { id: "export-result", class: "mt-2 text-sm opacity-70",
-                        p { {t!(lang, "export-shared", bytes = shared.bytes)} }
+                        match &shared.saved_as {
+                            None => rsx! {
+                                p { {t!(lang, "export-shared", bytes = shared.bytes)} }
+                            },
+                            Some(name) => rsx! {
+                                p { {t!(lang, "export-saved", bytes = shared.bytes, name = name.as_str())} }
+                            },
+                        }
                         pre { class: "overflow-x-auto text-xs", "{shared.preview}" }
                     }
                 },
@@ -135,6 +146,8 @@ async fn pick_text() -> Result<Option<String>, ()> {
 struct Shared {
     bytes: usize,
     preview: String,
+    /// The file name when the export was too big to share and went to Downloads.
+    saved_as: Option<String>,
 }
 
 /// The first lines of `json`, to show what was shared.
