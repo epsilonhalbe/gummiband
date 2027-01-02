@@ -62,8 +62,8 @@ fn carried_value(log_value: bool, value: Option<f64>) -> Option<f64> {
 /// What tapping a version row does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Toggle {
-    /// Nothing changes: the only ticked row stays ticked (the ✕ clears).
-    Keep,
+    /// The last ticked row was unticked: clear the check-in, as the ✕ does.
+    Clear,
     /// Tick or untick without saving: the log-value version waits for a value.
     Wait,
     /// Save these versions.
@@ -82,10 +82,10 @@ fn toggle(
 ) -> (Vec<VersionId>, Toggle) {
     let mut next: Vec<VersionId> = chosen.to_vec();
     if let Some(at) = next.iter().position(|v| *v == tapped) {
-        if next.len() == 1 {
-            return (next, Toggle::Keep);
-        }
         next.remove(at);
+        if next.is_empty() {
+            return (next, Toggle::Clear);
+        }
     } else {
         next.push(tapped);
     }
@@ -439,11 +439,17 @@ pub fn CheckInPanel(
                                 aria_pressed: chosen().contains(&v.id),
                                 onclick: {
                                     let save = save.clone();
+                                    let clear = clear.clone();
                                     let (id, level) = (v.id, v.level);
                                     move |_| {
                                         let (next, action) = toggle(&chosen(), id, log_id, value);
                                         match action {
-                                            Toggle::Keep => {}
+                                            Toggle::Clear => {
+                                                chosen.set(next);
+                                                clear();
+                                                // The level stays open to tick again.
+                                                shown.set(Some(level));
+                                            }
                                             Toggle::Wait => {
                                                 // Ticked, not saved: the value field in the log-value row is the check-in.
                                                 chosen.set(next);
@@ -674,10 +680,10 @@ mod tests {
     }
 
     #[test]
-    fn the_only_ticked_row_stays_ticked() {
+    fn unticking_the_last_row_clears_the_check_in() {
         let (next, action) = toggle(&[id(2)], id(2), None, None);
-        assert_eq!(next, [id(2)]);
-        assert_eq!(action, Toggle::Keep);
+        assert!(next.is_empty());
+        assert_eq!(action, Toggle::Clear);
     }
 
     #[test]
