@@ -126,38 +126,6 @@ fn level_tap(saved: Option<Level>, open: Option<Level>, tapped: Level) -> LevelT
     }
 }
 
-/// What opening a level chip does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pick {
-    /// Save a check-in with this version.
-    Save(VersionId),
-    /// Select the log-value version but save nothing until a value is entered.
-    AwaitValue(VersionId),
-    /// The level has no active version.
-    Nothing,
-}
-
-/// The version a level chip picks: the first active one, which for a tracked
-/// mini is the log-value version. That one needs a value, so without one the
-/// user's own first mini is saved instead, or, if there is none, the log-value
-/// version waits for the value.
-fn pick(habit: &Habit, level: Level, value: Option<f64>) -> Pick {
-    let mut active = habit
-        .versions
-        .iter()
-        .filter(|v| v.level == level && !v.archived);
-    let Some(first) = active.clone().next() else {
-        return Pick::Nothing;
-    };
-    if !first.log_value || value.is_some() {
-        return Pick::Save(first.id);
-    }
-    match active.find(|v| !v.log_value) {
-        Some(own) => Pick::Save(own.id),
-        None => Pick::AwaitValue(first.id),
-    }
-}
-
 /// A version as the user reads it. The log-value version's stored text is
 /// English ("Log Weight"), so it is shown from its tracker name instead.
 pub fn version_text(lang: Lang, text: &str, log_value: bool) -> String {
@@ -378,9 +346,7 @@ pub fn CheckInPanel(
                         class: if level == Some(l) { "btn btn-sm btn-primary w-full" } else { "btn btn-sm w-full bg-base-100 text-cerulean-900" },
                         aria_pressed: level == Some(l),
                         onclick: {
-                            let save = save.clone();
                             let clear = clear.clone();
-                            let habit = habit.clone();
                             move |_| match level_tap(saved().map(|(l, _)| l), level, l) {
                                 LevelTap::Clear => clear(),
                                 LevelTap::Close => {
@@ -388,17 +354,12 @@ pub fn CheckInPanel(
                                     chosen.set(saved().map_or_else(Vec::new, |(_, v)| v));
                                     error.set(None);
                                 }
+                                // Open the level with nothing ticked: the user picks
+                                // the versions, and the first tick saves the check-in.
                                 LevelTap::Open => {
                                     shown.set(Some(l));
+                                    chosen.set(Vec::new());
                                     error.set(None);
-                                    match pick(&habit, l, value) {
-                                        Pick::Save(v) => {
-                                            chosen.set(vec![v]);
-                                            save(l, vec![v], value)
-                                        }
-                                        Pick::AwaitValue(v) => chosen.set(vec![v]),
-                                        Pick::Nothing => chosen.set(Vec::new()),
-                                    }
                                 }
                             }
                         },
@@ -592,77 +553,10 @@ pub fn CheckInPanel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gummiband_core::{Cadence, HabitId, Period, Status, StatusChange, Tracker, Version};
     use uuid::Uuid;
-
-    fn v(n: u128, level: Level, log_value: bool, archived: bool) -> Version {
-        Version {
-            id: VersionId(Uuid::from_u128(n)),
-            level,
-            text: format!("v{n}"),
-            archived,
-            log_value,
-        }
-    }
-
-    fn habit(versions: Vec<Version>) -> Habit {
-        let created = Period::containing(
-            Cadence::Daily,
-            chrono::NaiveDate::from_ymd_opt(2026, 11, 22).unwrap(),
-        );
-        Habit {
-            id: HabitId(Uuid::from_u128(99)),
-            title: "Weigh".into(),
-            why: String::new(),
-            what: String::new(),
-            if_not: String::new(),
-            cadence: Cadence::Daily,
-            created,
-            tracker: Some(Tracker {
-                name: "Weight".into(),
-                unit: "kg".into(),
-            }),
-            targets: vec![],
-            versions,
-            history: vec![StatusChange {
-                status: Status::Active,
-                from: created,
-            }],
-        }
-    }
 
     fn id(n: u128) -> VersionId {
         VersionId(Uuid::from_u128(n))
-    }
-
-    #[test]
-    fn with_a_value_the_mini_chip_picks_the_log_value_version() {
-        let h = habit(vec![
-            v(1, Level::Mini, true, false),
-            v(2, Level::Mini, false, false),
-        ]);
-        assert_eq!(pick(&h, Level::Mini, Some(80.0)), Pick::Save(id(1)));
-    }
-
-    #[test]
-    fn without_a_value_the_mini_chip_picks_the_users_own_mini() {
-        let h = habit(vec![
-            v(1, Level::Mini, true, false),
-            v(2, Level::Mini, false, true),
-            v(3, Level::Mini, false, false),
-        ]);
-        assert_eq!(pick(&h, Level::Mini, None), Pick::Save(id(3)));
-    }
-
-    #[test]
-    fn a_lone_log_value_version_waits_for_the_value() {
-        let h = habit(vec![
-            v(1, Level::Mini, true, false),
-            v(2, Level::Plus, false, false),
-        ]);
-        assert_eq!(pick(&h, Level::Mini, None), Pick::AwaitValue(id(1)));
-        assert_eq!(pick(&h, Level::Plus, None), Pick::Save(id(2)));
-        assert_eq!(pick(&h, Level::Elite, None), Pick::Nothing);
     }
 
     #[test]
@@ -792,15 +686,5 @@ mod tests {
             version_text(Lang::De, "Log off early", false),
             "Log off early"
         );
-    }
-
-    #[test]
-    fn with_a_value_other_levels_still_pick_their_first_version() {
-        let h = habit(vec![
-            v(1, Level::Mini, true, false),
-            v(2, Level::Plus, false, false),
-        ]);
-        // The plus version is saved; `carried_value` then leaves the value off.
-        assert_eq!(pick(&h, Level::Plus, Some(80.0)), Pick::Save(id(2)));
     }
 }
